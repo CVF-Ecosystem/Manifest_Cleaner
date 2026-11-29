@@ -55,6 +55,9 @@ def _bl_heading(value):
 
 def _is_container_header(line):
     value = line.strip().upper()
+    # A candidate in a labelled line must not disappear as a header.
+    if re.search(r"\b[A-Z]{4}\d{7}(?![A-Z0-9])", value):
+        return False
     return (
         value in CONTAINER_HEADER_PATTERNS
         or value in {"CONTAINER", "CONTAINER NO", "CONTAINER NO.", "CONTAINER/SEAL NO."}
@@ -83,6 +86,11 @@ def _parsed_lines(value):
         if not stripped or _is_container_header(stripped) or _is_delivery_mode(stripped):
             continue
         parsed = parse_container_line(stripped)
+        labelled = re.fullmatch(r"CONTAINER\s+(.+)", stripped, re.I)
+        if parsed is None and labelled:
+            parsed = parse_container_line(labelled.group(1))
+            if parsed:
+                parsed["_unparsed"] = True  # retain identifier, but require source review
         output.append((number, stripped, parsed))
     return output
 
@@ -301,6 +309,14 @@ def _scan_contexts(rows, sheet, first_data_index=0):
             contexts.append({"BL_No": "", "raw_bl": "", "Master_BL_Group_ID": ""})
             continue
         raw_bl = _cell(row, COL_BL)
+        shifted_bills = [_cell(row, column) for column in (COL_BL - 1, COL_BL + 1)
+                         if is_valid_bl(_cell(row, column))]
+        if not raw_bl and shifted_bills:
+            # Do not inherit a prior bill or attach this row's parties to it.
+            current_bl = ""
+            current_raw_bl = " / ".join(shifted_bills)
+            current_group = f"VOSCO:{sheet}:unparsed-bl:{source_row}"
+            collecting = None
         container_cell = _cell(row, COL_CONTAINER)
         marker = _cell(row, COL_MARKER).upper()
         if raw_bl and not _bl_heading(raw_bl):
@@ -568,6 +584,20 @@ def parse_manifest(path, *, settings=None, progress=None):
                             len(rows))
     contexts, parties = _scan_contexts(rows, sheet, first_data_index)
     quantity_findings = _quantity_audit(rows, contexts, first_data_index)
+    for source_row, row in enumerate(rows, start=1):
+        if source_row <= first_data_index or _cell(row, COL_BL):
+            continue
+        for column in (COL_BL - 1, COL_BL + 1):
+            candidate = _cell(row, column)
+            if is_valid_bl(candidate):
+                entry = issue("VOSCO_SHIFTED_BL_CANDIDATE",
+                    f"Có số B/L ngoài cột F tại dòng {source_row}, cột {column + 1}; cần đối chiếu nguồn.",
+                    severity="error", source_sheet=sheet, source_row=source_row)
+                entry["source_column"] = column + 1
+                issues.append(entry)
+                source_fragments.append({"source_sheet": sheet, "source_row": source_row,
+                    "source_column": column + 1, "text": candidate, "status": "unresolved",
+                    "reason": "shifted_bl_candidate"})
     candidate_count = 0
     for source_row, (row, context) in enumerate(zip(rows, contexts), start=1):
         if source_row <= first_data_index:
@@ -808,7 +838,9 @@ def parse_manifest(path, *, settings=None, progress=None):
             break
         if not contexts[row_number - 1]["Master_BL_Group_ID"]:
             continue
-        for column in (COL_CONTAINER - 1, COL_CONTAINER + 1):
+        for column in range(len(row)):
+            if column == COL_CONTAINER:
+                continue
             for line_number, raw_line in enumerate(_cell(row, column).splitlines(), start=1):
                 line = raw_line.strip()
                 parsed = parse_container_line(line.upper()) if _ADJACENT_CONTAINER.fullmatch(line) else None

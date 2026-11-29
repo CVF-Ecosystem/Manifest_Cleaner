@@ -9,6 +9,7 @@ from manifest_cleaner.carriers.vosco.adapter import is_supported_size_type, pars
 from manifest_cleaner.carriers.vosco.parsers import parse_container_line, parse_weight_line
 from manifest_cleaner.carriers.vosco.processors import determine_fe, match_descriptions_with_confidence
 from manifest_cleaner.engine import process_manifest
+from manifest_cleaner.exporter import export_port_excel
 
 
 def source_row(bl="VOSCO123456", containers="ABCU1234567/001234 40HC-C",
@@ -218,6 +219,54 @@ class VoscoAdapterTests(unittest.TestCase):
         self.assertEqual(result["records"][0]["Seal_No"], "001234")
         self.assertEqual(result["records"][0]["Size_Type"], "")
         self.assertIn("SIZE_TYPE_MISSING", {i["code"] for i in result["issues"]})
+
+    def test_size_suffix_variants_preserve_seal_and_soc(self):
+        for suffix in ("20GP-S", "20 GP-S", "20GP-S."):
+            with self.subTest(suffix=suffix):
+                session = process_manifest(self.workbook([source_row(
+                    containers=f"ABCU1234567/00Ab-7 {suffix}")]), "VOSCO")
+                record = session.records[0]
+                self.assertEqual((record["Seal_No"], record["Size_Type"], record["Operator"]),
+                                 ("00Ab-7", "20GP", "SVC"))
+                self.assertFalse([i for i in session.validate() if i["severity"] == "error"])
+        self.assertEqual(parse_container_line("ABCU1234567/12Ab-S")["seal"], "12Ab-S")
+
+    def test_shifted_bl_does_not_reassign_previous_party(self):
+        second = source_row(bl="", containers="ABCU1234568/001235 40HC-C", consignee="SECOND RECEIVER")
+        second[6] = "VOSCO123457"
+        session = process_manifest(self.workbook([source_row(consignee="FIRST RECEIVER"), second]), "VOSCO")
+        self.assertEqual([(r["BL_No"], r["Cleaned_Consignee_Name_For_Output"]) for r in session.records],
+                         [("VOSCO123456", "FIRST RECEIVER"), ("", "SECOND RECEIVER")])
+        self.assertTrue(any(i["code"] == "VOSCO_SHIFTED_BL_CANDIDATE" and i["source_column"] == 7
+                            for i in session.validate()))
+        self.assertTrue(any(f["reason"] == "shifted_bl_candidate" and f["source_row"] == 18
+                            for f in session.metadata["source_fragments"]))
+        with self.assertRaises(ValueError):
+            export_port_excel(session, Path(self.temp.name) / "out.xlsx")
+        second[5], second[6] = second[6], ""
+        control = process_manifest(self.workbook([source_row(consignee="FIRST RECEIVER"), second]), "VOSCO")
+        self.assertEqual([(r["BL_No"], r["Cleaned_Consignee_Name_For_Output"]) for r in control.records],
+                         [("VOSCO123456", "FIRST RECEIVER"), ("VOSCO123457", "SECOND RECEIVER")])
+        self.assertFalse([i for i in control.validate() if i["severity"] == "error"])
+
+    def test_labelled_or_shifted_container_is_visible_and_blocks_export(self):
+        for column, value in ((10, "CONTAINER ABCU1234568/001235 40HC-C"),
+                              (12, "ABCU1234568/001235 40HC-C")):
+            with self.subTest(column=column):
+                second = source_row(bl="", marker="", containers="", description="CARGO")
+                second[column] = value
+                session = process_manifest(self.workbook([source_row(), second]), "VOSCO")
+                self.assertTrue(any(i["severity"] == "error" for i in session.validate()))
+                self.assertTrue(any(f["source_row"] == 18 and f["status"] == "unresolved"
+                                    for f in session.metadata["source_fragments"]))
+                if column == 10:
+                    self.assertEqual(session.records[1]["Container_No"], "ABCU1234568")
+                with self.assertRaises(ValueError):
+                    export_port_excel(session, Path(self.temp.name) / "out.xlsx")
+        text = source_row(bl="", marker="", containers="")
+        text[12] = "Reference ABCU1234568/001235 40HC-C"
+        control = process_manifest(self.workbook([source_row(), text]), "VOSCO")
+        self.assertFalse([i for i in control.validate() if i["severity"] == "error"])
 
     def test_manual_derivation_preserves_user_fields(self):
         original = {"Size_Type": "20RF", "FE_Status": "E", "Operator": "USER", "Description": "MANUAL CARGO"}

@@ -47,6 +47,67 @@ class Vinafco110Tests(unittest.TestCase):
         book.close()
         return path
 
+    def test_shipper_and_detail_ownership_conflicts_block_export(self):
+        for shipper, remarks in (("SHIPPER COC", "SOC"), ("SHIPPER SOC", "COC"),
+                                 ("SHIPPER SOC COC", ""), ("SHIPPER C.O.C.", "S.O.C."),
+                                 ("SHIPPER (COC)", "SOC")):
+            with self.subTest(shipper=shipper, remarks=remarks):
+                path = self.workbook([self.container(remarks=remarks)], prefix=[
+                    self.row(party_raw="(S) " + shipper, bill_no="BL-001"),
+                    self.row(party_raw="(C) CONSIGNEE"),
+                ])
+                session = process_manifest(path, "VINAFCO")
+                self.assertIn("VINAFCO_SOC_COC_CONFLICT", {item["code"] for item in session.validate()})
+                self.assertEqual(session.records[0]["raw"]["party_source_rows"][0]["source_row"], 2)
+                with self.assertRaises(ValueError):
+                    build_port_rows(session)
+        session = process_manifest(self.workbook([self.container(remarks="SOC")], prefix=[
+            self.row(party_raw="(S) COC SHIPPING COMPANY", bill_no="BL-001"),
+            self.row(party_raw="(C) CONSIGNEE"),
+        ]), "VINAFCO")
+        self.assertNotIn("VINAFCO_SOC_COC_CONFLICT", {item["code"] for item in session.validate()})
+        build_port_rows(session)
+
+    def test_shipper_soc_label_is_contextual_and_refresh_is_consistent(self):
+        from manifest_cleaner.carriers.vinafco.adapter import refresh_derived_fields
+        for shipper, expected in (("SOC SHIPPING COMPANY", "VFC"),
+                                  ("(SOC) SHIPPING COMPANY", "SVF"),
+                                  ("SHIPPING COMPANY (SOC)", "SVF")):
+            with self.subTest(shipper=shipper):
+                session = process_manifest(self.workbook([self.container()], prefix=[
+                    self.row(party_raw="(S) " + shipper, bill_no="BL-001"),
+                    self.row(party_raw="(C) CONSIGNEE"),
+                ]), "VINAFCO")
+                record = session.records[0]
+                self.assertEqual(record["Operator"], expected)
+                self.assertEqual(refresh_derived_fields({**record, "Operator": ""})["Operator"], expected)
+                build_port_rows(session)
+
+    def test_dotted_empty_and_full_preserve_status_conflicts(self):
+        for description, weight, expected in (("SOC. EMPTY", 24, "E"),
+                                               ("S.O.C. EMPTY", 24, "E"),
+                                               ("COC. FULL", 2, "F")):
+            with self.subTest(description=description):
+                session = process_manifest(self.workbook([self.container(comm=description, gw=weight)]), "VINAFCO")
+                self.assertEqual(session.records[0]["FE_Status"], expected)
+                self.assertIn("VINAFCO_FE_CONFLICT", {item["code"] for item in session.validate()})
+                with self.assertRaises(ValueError):
+                    build_port_rows(session)
+        session = process_manifest(self.workbook([self.container(comm="SOC. EMPTY BOTTLES", gw=25)]), "VINAFCO")
+        self.assertEqual(session.records[0]["FE_Status"], "F")
+        build_port_rows(session)
+
+    def test_multisection_seal_mask_survives_export(self):
+        from openpyxl import load_workbook
+        path = self.workbook([self.container(seal=123456)])
+        book = load_workbook(path)
+        book.active.cell(4, self.fields.index("seal") + 1).number_format = r"0000000;[Red]\-0000000"
+        book.save(path)
+        book.close()
+        session = process_manifest(path, "VINAFCO")
+        columns, rows = build_port_rows(session)
+        self.assertEqual(rows[0][columns.index("Số niêm chì")], "0123456")
+
     def test_joined_weight_headers_and_punctuated_headers_have_identical_units(self):
         for index, label in enumerate(("GWKGS", "GROSSWEIGHTKG", "GROSSWTKGS", "GW (KGS)", "G.W. (KILOGRAMS)")):
             with self.subTest(header=label):

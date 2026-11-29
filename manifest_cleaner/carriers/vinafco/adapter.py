@@ -19,6 +19,8 @@ _PARTY = re.compile(r"^\s*\(\s*([SCN])\s*\)\s*(.*)$", re.I | re.S)
 _CONTAINER = re.compile(r"^[A-Z]{4}\d{7}$")
 _SOC = re.compile(r"(?<![A-Z])S[.\s]*O[.\s]*C(?![A-Z])", re.I)
 _COC = re.compile(r"(?<![A-Z])C[.\s]*O[.\s]*C(?![A-Z])", re.I)
+_OWNER_SUFFIX = re.compile(r"(?:^|[\s,;:/])\(?((?:(?:S\.?O\.?C|C\.?O\.?C)\.?)(?:[\s,;/]+(?:S\.?O\.?C|C\.?O\.?C)\.?)*)\)?\s*$", re.I)
+_OWNER_PREFIX = re.compile(r"^\s*\(((?:S\.?O\.?C|C\.?O\.?C)\.?)\)(?=\s|$)", re.I)
 _STOP_NAME = re.compile(
     r"(?:Mail|Tel|Fax|Địa chỉ|SĐT|Email|Số CCCD|Tại|Chức vụ|Tài khoản|Đ/C|MST|"
     r"Phone|Điện thoại|ADD|ADDRESS)\s*:", re.I,
@@ -36,6 +38,13 @@ _SUMMARY_SIZE = re.compile(r"(?:20|40|45)[A-Z]{2,3}|[24][0-9][A-Z][0-9]")
 
 def _size(value: Any) -> str:
     return normalize_text(value).replace("'", "").replace("’", "").replace(" ", "")
+
+
+def _shipper_owner_labels(value: str) -> set[str]:
+    """Recognize trailing labels and an explicit parenthesized prefix."""
+    matches = [_OWNER_SUFFIX.search(value), _OWNER_PREFIX.search(value)]
+    labels = " ".join(match[1] for match in matches if match)
+    return {name for name, regex in (("SOC", _SOC), ("COC", _COC)) if regex.search(labels)}
 
 
 def _header(value: Any) -> str:
@@ -112,10 +121,10 @@ def refresh_derived_fields(record: dict, settings: dict | None = None) -> dict:
     )
     if not result.get("Operator"):
         raw = result.get("raw") or {}
-        soc_text = " ".join(text_value(x) for x in (
-            result.get("Shipper"), raw.get("remarks"), raw.get("comm"),
-        ))
-        result["Operator"] = cfg["operator_soc"] if _SOC.search(soc_text) else cfg["operator_coc"]
+        shipper_soc = any("SOC" in _shipper_owner_labels(line)
+                          for line in text_value(result.get("Shipper")).splitlines())
+        row_soc = any(_SOC.search(text_value(raw.get(key))) for key in ("remarks", "comm"))
+        result["Operator"] = cfg["operator_soc"] if shipper_soc or row_soc else cfg["operator_coc"]
     return result
 
 
@@ -476,7 +485,7 @@ def _fe(description: str, weight: dict | None, size: str, cfg: dict):
     rules = []
     source_empty = is_explicit_empty(description)
     source_full = bool(re.fullmatch(
-        r"(?:(?:COC|SOC)\s+)?(?:LADEN|FULL)(?:\s+CONTAINERS?)?[.!]?",
+        r"(?:(?:COC\.?|SOC\.?|C\.O\.C\.?|S\.O\.C\.?)\s+)?(?:LADEN|FULL)(?:\s+CONTAINERS?)?[.!]?",
         normalize_text(description),
     ))
     numeric = weight["value"] if weight is not None else None
@@ -622,7 +631,7 @@ def parse_manifest(path, *, settings=None, progress=None) -> dict:
         nonlocal group_count
         group_count += 1
         return {"id": f"VINAFCO_BL_{group_count}", "bill": "", "bills": set(),
-                "S": [], "C": [], "N": [], "soc": False, "records": [],
+                "S": [], "C": [], "N": [], "soc": False, "shipper_owners": set(), "records": [],
                 "party_rows": [], "orphan": orphan}
 
     def finalize():
@@ -703,7 +712,8 @@ def parse_manifest(path, *, settings=None, progress=None) -> dict:
             collecting = "S"
             name = re.sub(r",\s*\d{2}'?[A-Z]{2,3}\s*$", "", marker.group(2).strip(), flags=re.I)
             group["S"].append(name)
-            group["soc"] = bool(_SOC.search(party))
+            group["shipper_owners"].update(_shipper_owner_labels(name))
+            group["soc"] = "SOC" in group["shipper_owners"]
         elif marker:
             if group is None:
                 group = new_group(orphan=True)
@@ -711,8 +721,9 @@ def parse_manifest(path, *, settings=None, progress=None) -> dict:
             group[collecting] = [marker.group(2).strip()]
         elif party_continuation:
             group[collecting].append(party)
-            if collecting == "S" and _SOC.search(party):
-                group["soc"] = True
+            if collecting == "S":
+                group["shipper_owners"].update(_shipper_owner_labels(party))
+                group["soc"] = "SOC" in group["shipper_owners"]
         incomplete_candidate = bool(not container_raw and attributes and not known_party_context)
         if group is None and (container_raw or incomplete_candidate):
             group = new_group(orphan=True)
@@ -768,7 +779,8 @@ def parse_manifest(path, *, settings=None, progress=None) -> dict:
             add(record, "VINAFCO_WEIGHT_INVALID", "Thiếu trọng lượng hoặc không đọc được số và đơn vị; không tự thay bằng 0.", "error", "Weight_Value")
         if not vtos or cargo == "UNKNOWN":
             add(record, "VINAFCO_TYPE_UNMAPPED", "Kích cỡ chưa có ánh xạ VTOS/loại hàng được xác nhận.", "error", "Size_Type")
-        if soc and (_COC.search(raw["remarks"]) or _COC.search(raw["comm"])):
+        row_coc = bool(_COC.search(raw["remarks"]) or _COC.search(raw["comm"]))
+        if soc and (row_coc or "COC" in group["shipper_owners"]):
             add(record, "VINAFCO_SOC_COC_CONFLICT", "Có dấu hiệu SOC và COC cùng xuất hiện; cần xác nhận hãng khai thác.", "error", "Operator")
         for code, severity, message in fe_notes:
             add(record, code, message, severity, "FE_Status",

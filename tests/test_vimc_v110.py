@@ -263,6 +263,251 @@ class Vimc110Tests(unittest.TestCase):
                 self.assertEqual((record["Operator"], record["FE_Status"]), ("VMC", "F"))
                 self.assertNotIn("ownership_total", record["raw"])
 
+    def test_trailing_soc_with_gp_marks_changes_only_operator_for_dc_detail(self):
+        detail = GOOD.replace("20GP", "20DC")
+        total = "  Total: 01X20GP, SOC  "
+        path = self.workbook([
+            ["B/L NO:", "", "BL-PRIOR", GOOD],
+            [PARTY, "", "", ""],
+            ["B/L NO:", "CAIU6448632/20GP", "BL-SOC", ""],
+            [PARTY, "", "", ""],
+            ["", "", "", f"\n{detail}\n{total}\nTOTAL: 20 TONS"],
+            ["B/L NO:", "", "BL-NEXT", GOOD],
+            [PARTY, "", "", ""],
+        ])
+        result = parse_manifest(path)
+        prior, affected, following = result["records"]
+        self.assertEqual([(r["BL_No"], r["Operator"]) for r in result["records"]],
+                         [("BL-PRIOR", "VMC"), ("BL-SOC", "SVM"), ("BL-NEXT", "VMC")])
+        self.assertEqual((affected["FE_Status"], affected["Size_Type"], affected["VTOS_Size"],
+                          affected["Physical_ISO_Size"], affected["Weight_Value"], affected["Seal_No"]),
+                         ("F", "20DC", "20DC", "22G1", 20, "123456"))
+        self.assertEqual(affected["raw"]["source_line"], 2)
+        self.assertEqual(affected["raw"]["status_source"], "default_known_detail")
+        self.assertNotIn("ownership_total", prior["raw"])
+        self.assertNotIn("ownership_total", following["raw"])
+        evidence = affected["raw"]["ownership_total"]
+        self.assertEqual(evidence, {"text": total, "source_sheet": "Manifest", "source_row": 6,
+                                    "source_column": 4, "source_line": 3, "owner": "SOC",
+                                    "quantity": 1, "size_type": "20GP"})
+        summary, = [fragment for fragment in result["metadata"]["source_fragments"] if fragment["text"] == total]
+        self.assertEqual((summary["status"], summary["source_line"], summary["record_id"]),
+                         ("corroborating", 3, affected["record_id"]))
+
+    def test_trailing_owner_total_accepts_20_foot_dry_aliases_without_marks(self):
+        cases = (
+            ("20DC", "20GP", "SOC.", "SVM", "F"),
+            ("20GP", "20 DC", "SOC.", "SVM", "F"),
+            ("20DC", "20'GP", "SOC. LADEN", "SVM", "F"),
+            ("20GP", "20 ' DC", "COC. EMPTY", "VMC", "E"),
+        )
+        for detail_size, total_size, declaration, operator, fe_status in cases:
+            with self.subTest(detail_size=detail_size, total_size=total_size, declaration=declaration):
+                detail_tail = "3 EMPTY" if fe_status == "E" else "20 STEEL"
+                detail = f"CAIU6448632 123456 {detail_size} {detail_tail}"
+                total = f"TOTAL: 01X{total_size}, {declaration}"
+                result = parse_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", f"{detail}\n{total}"],
+                ]))
+                record, = result["records"]
+                self.assertEqual((record["Operator"], record["FE_Status"], record["Size_Type"], record["VTOS_Size"]),
+                                 (operator, fe_status, detail_size, "20DC"))
+                self.assertEqual(record["raw"]["size_type"], detail_size)
+                self.assertNotIn("marks_evidence", record["raw"])
+                evidence = record["raw"]["ownership_total"]
+                self.assertEqual((evidence["text"], evidence["source_line"]), (total, 2))
+
+    def test_trailing_soc_20_foot_dry_summary_rejects_conflicts(self):
+        detail = GOOD.replace("20GP", "20DC")
+        mark = "CAIU6448632/20GP"
+        total = "TOTAL: 01X20GP, SOC"
+        cases = (
+            ("DEMU1234567/20GP", f"{detail}\n{total}"),
+            ("CAIU6448632/20RF", f"{detail}\n{total}"),
+            (mark + "\nCAIU6448632/40HC", f"{detail}\n{total}"),
+            (mark + "/40HC", f"{detail}\n{total}"),
+            (mark, f"{detail}\nTOTAL: 02X20GP, SOC"),
+            (mark, f"{detail}\nTOTAL: 01X40GP, SOC"),
+            (mark, f"{detail}\nTOTAL: 01X20RF, SOC."),
+            (mark, f"{detail}\n{total} EMPTY"),
+            ("", f"{detail}\n{total}. EMPTY"),
+            ("", f"{detail}\n{total}.."),
+            (mark, f"{detail} COC\n{total}"),
+            (mark, f"{detail} SOC COC\n{total}"),
+            (mark, f"{detail}\n{total}\nTOTAL: 1X20GP, COC ?"),
+            (mark, f"{total}\n{detail}"),
+            (mark, f"{detail}\n{total}\nDEMU1234567 123456 20DC 19 STEEL"),
+            (mark, f"{detail}\n{detail}\nTOTAL: 02X20GP, SOC"),
+        )
+        for marks, description in cases:
+            with self.subTest(marks=marks, description=description):
+                result = parse_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""],
+                    [PARTY, marks, "", description],
+                ]))
+                self.assertTrue(result["records"])
+                for record in result["records"]:
+                    self.assertEqual(record["Operator"], "VMC")
+                    self.assertNotIn("ownership_total", record["raw"])
+
+    def test_orphan_totals_do_not_act_as_forward_owner_headings(self):
+        for total in ("TOTAL: 01X20GP, SOC", "TOTAL: 01X20GP SOC EMPTY",
+                      "TOTAL 01X20GP SOC ?", "TỔNG: 01X20GP SOC"):
+            with self.subTest(total=total):
+                result = parse_manifest(self.workbook([
+                    ["", "", "", total], ["", "", "", GOOD],
+                    ["B/L NO:", "", "BL-1", total], [PARTY, "", "", GOOD],
+                ]))
+                self.assertEqual([(r["BL_No"], r["Operator"], r["FE_Status"]) for r in result["records"]],
+                                 [("", "VMC", "F"), ("BL-1", "VMC", "F")])
+                self.assertTrue(all("ownership_total" not in r["raw"] for r in result["records"]))
+                self.assertEqual([f["status"] for f in result["metadata"]["source_fragments"] if f["text"] == total],
+                                 ["unresolved", "unresolved"])
+
+    def test_inline_owner_total_uses_same_checks_as_separate_total(self):
+        for total, expected in (("TOTAL: 01X20GP, SOC.", "SVM"), ("TOTAL: 77X40RF, SOC. EMPTY", "VMC")):
+            with self.subTest(total=total):
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", f"{GOOD}; {total}"],
+                ]), "VIMC")
+                record, = session.records
+                self.assertEqual((record["Description"], record["FE_Status"], record["Operator"]),
+                                 ("THEP DAY", "F", expected))
+                self.assertEqual(record["raw"]["source_cell"], f"{GOOD}; {total}")
+                summary, = [f for f in session.metadata["source_fragments"] if f["text"] == total]
+                self.assertEqual((summary["source_row"], summary["source_column"], summary["source_line"], summary["source_offset"]),
+                                 (3, 4, 1, len(GOOD) + 3))
+                if expected == "SVM":
+                    self.assertEqual(summary["status"], "corroborating")
+                    self.assertEqual(len(build_port_rows(session)[1]), 1)
+                else:
+                    self.assertEqual(summary["status"], "unresolved")
+                    self.assertIn("VIMC_OWNER_TOTAL_REVIEW", {item["code"] for item in session.validate()})
+                    with self.assertRaises(ValueError):
+                        build_port_rows(session)
+
+    def test_inline_total_does_not_remove_goods_prose(self):
+        detail = GOOD + " TOTAL: 21 PACKAGES"
+        session = process_manifest(self.workbook([
+            ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", detail],
+        ]), "VIMC")
+        record, = session.records
+        self.assertEqual((record["Description"], record["Operator"]), ("THEP DAY TOTAL: 21 PACKAGES", "VMC"))
+        self.assertEqual(len(build_port_rows(session)[1]), 1)
+
+    def test_mixed_owner_total_matches_each_size(self):
+        detail = f"{GOOD}\nDEMU1234567 012345 40HC 25 STEEL\nDEMU1234568 012346 40HC 24 STEEL"
+        for total, success in (("TOTAL: 01X20DC+02X40HC, COC", True),
+                               ("TOTAL: 02X20DC+01X40HC, SOC", False)):
+            with self.subTest(total=total):
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", f"{detail}\n{total}"],
+                ]), "VIMC")
+                self.assertEqual([record["Operator"] for record in session.records], ["VMC"] * 3)
+                if success:
+                    self.assertEqual(session.records[0]["raw"]["ownership_total"]["declared_sizes"], {"20DC": 1, "40HC": 2})
+                    self.assertEqual(len(build_port_rows(session)[1]), 3)
+                else:
+                    with self.assertRaises(ValueError):
+                        build_port_rows(session)
+
+    def test_uncertain_owner_total_is_flagged_at_its_source(self):
+        for summary in ("TOTAL: 01X20GP, S.O.C.", "TOTAL: 01X20GP, SOC LADEN.", "TOTAL: 01X20GP, SOC FULL"):
+            with self.subTest(summary=summary):
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", GOOD], ["", "", "", summary],
+                ]), "VIMC")
+                record, = session.records
+                self.assertNotIn("ownership_total", record["raw"])
+                result, = [item for item in session.validate() if item["code"] == "VIMC_OWNER_TOTAL_REVIEW"]
+                self.assertEqual((result["severity"], result["source_row"], result["source_column"], result["source_line"]),
+                                 ("error", 4, 4, 1))
+
+    def test_scoped_owner_ignores_prose_and_blocks_conflicting_labels(self):
+        for heading, detail, expected_issue in (("FREIGHT COLLECT / NO SOC SURCHARGE", GOOD, None),
+                                                ("COC LADEN", GOOD + " SOC", "VIMC_OWNER_CONFLICT"),
+                                                ("SOC LADEN\nCOC LADEN", GOOD, "VIMC_OWNER_CONFLICT")):
+            with self.subTest(heading=heading, detail=detail):
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", heading], [PARTY, "", "", detail],
+                ]), "VIMC")
+                record, = session.records
+                self.assertEqual(record["Operator"], "VMC")
+                if expected_issue:
+                    self.assertIn(expected_issue, {item["code"] for item in session.validate()})
+                    self.assertEqual({label for source in record["raw"]["owner_evidence"] for label in source["owners"]},
+                                     {"SOC", "COC"})
+                    with self.assertRaises(ValueError):
+                        build_port_rows(session)
+                else:
+                    self.assertEqual(record["raw"]["owner_evidence"], [])
+                    self.assertEqual(len(build_port_rows(session)[1]), 1)
+
+    def test_spaced_dry_detail_and_marks_preserve_source_token_and_seal(self):
+        for size, mark in (("20 DC", "20 GP"), ("20 GP", "20 DC")):
+            with self.subTest(size=size, mark=mark):
+                detail = f"CAIU6448632 00-A-b {size} 20 STEEL"
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", f"CAIU6448632/{mark}", "BL-1", ""], [PARTY, "", "", detail],
+                    ["", "", "", "TOTAL: 01X20GP, SOC."],
+                    ["B/L NO:", f"DEMU1234567/{mark}", "BL-EMPTY", "TOTAL: 01X20DC, COC EMPTY"],
+                    [PARTY, "", "", ""],
+                ]), "VIMC")
+                record, empty = session.records
+                self.assertEqual((record["Size_Type"], record["raw"]["size_text"], record["Seal_No"], record["FE_Status"],
+                                  record["Weight_Value"], record["Operator"]), (size.replace(" ", ""), size, "00-A-b", "F", 20, "SVM"))
+                self.assertEqual((empty["raw"]["size_text"], empty["FE_Status"], empty["Operator"]), (mark, "E", "VMC"))
+                self.assertEqual(len(build_port_rows(session)[1]), 2)
+
+    def test_multiple_size_declarations_in_one_marks_line_block_export(self):
+        session = process_manifest(self.workbook([
+            ["B/L NO:", "CAIU6448632/20GP/20RF", "BL-1", ""],
+            [PARTY, "", "", GOOD + "\nTOTAL: 01X20GP, SOC."],
+        ]), "VIMC")
+        record, = session.records
+        self.assertEqual(record["raw"]["marks_evidence"][0]["size_candidates"], ["20GP", "20RF"])
+        self.assertEqual(record["Operator"], "VMC")
+        self.assertIn("VIMC_MARKS_SIZE_CONFLICT", {item["code"] for item in session.validate()})
+        with self.assertRaises(ValueError):
+            build_port_rows(session)
+
+    def test_prefers_complete_late_header_and_tracks_repeated_column_positions(self):
+        rows = [["", "MARKS", "", "DESCRIPTION"]] + [["preamble"]] * 19 + [
+            HEADER, ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", GOOD],
+            [HEADER[0], HEADER[3], HEADER[1], HEADER[2]],
+            ["", "B/L NO:", "", "BL-2"],
+            [PARTY, "DEMU1234567 654321 20DC 24 STEEL\nTOTAL: 01X20GP, SOC.", "DEMU1234567/20GP", ""],
+        ]
+        session = process_manifest(self.workbook(rows[1:], header=rows[0]), "VIMC")
+        self.assertEqual([(record["BL_No"], record["Operator"], record["raw"]["source_column"]) for record in session.records],
+                         [("BL-1", "VMC", 4), ("BL-2", "SVM", 2)])
+        self.assertEqual(len(build_port_rows(session)[1]), 2)
+
+    def test_container_before_complete_header_is_retained_and_blocks_export(self):
+        session = process_manifest(self.workbook([
+            ["", "", "", GOOD], HEADER,
+            ["B/L NO:", "", "BL-1", ""], [PARTY, "", "", "DEMU1234567 123456 20DC 20 STEEL"],
+        ], header=["", "MARKS", "", "DESCRIPTION"]), "VIMC")
+        first, second = session.records
+        self.assertEqual((first["Container_No"], first["source_row"], second["BL_No"]), ("CAIU6448632", 2, "BL-1"))
+        result, = [item for item in session.validate() if item["code"] == "VIMC_PREHEADER_CONTAINER"]
+        self.assertEqual((result["source_row"], result["source_column"]), (2, 4))
+        with self.assertRaises(ValueError):
+            build_port_rows(session)
+
+    def test_trailing_owner_total_with_explicit_empty_preserves_empty_status(self):
+        for summary in ("TOTAL: 01X20GP SOC EMPTY", "TOTAL: 01X20GP, SOC"):
+            with self.subTest(summary=summary):
+                result = parse_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""],
+                    [PARTY, "", "", "CAIU6448632 123456 20GP 3 EMPTY"],
+                    ["", "", "", summary],
+                ]))
+                record, = result["records"]
+                self.assertEqual((record["Operator"], record["FE_Status"], record["raw"]["status_source"]),
+                                 ("SVM", "E", "explicit_row"))
+                self.assertEqual(record["raw"]["ownership_total"]["text"], summary)
+
     def test_empty_total_matches_marks_on_both_pages(self):
         marks = "DEMU1234567/20RF\nDEMU1234568/40RF"
         for total, operator in (("TOTAL: 1X20RF+2X40RF, COC EMPTY", "VMC"),
@@ -296,6 +541,31 @@ class Vimc110Tests(unittest.TestCase):
                 self.assertNotIn("empty_total_evidence", record["raw"])
                 self.assertGreater(session.statistics()["errors"], 0)
 
+    def test_empty_total_combines_dry_alias_counts_and_preserves_mark_sizes(self):
+        total = "TOTAL: 1X20'GP + 1X20 DC + 1X40RF, SOC. EMPTY"
+        session = process_manifest(self.workbook([
+            ["B/L NO:", "CAIU6448632/20DC\nDEMU1234567/20DC\nDEMU1234568/40RF", "BL-1", total],
+            [PARTY, "", "", ""],
+        ]), "VIMC")
+        self.assertEqual([(r["FE_Status"], r["Operator"], r["Size_Type"], r["Weight_Value"]) for r in session.records],
+                         [("E", "SVM", "20DC", None), ("E", "SVM", "20DC", None), ("E", "SVM", "40RF", None)])
+        self.assertEqual(session.statistics()["errors"], 0)
+        evidence = session.records[0]["raw"]["empty_total_evidence"]
+        self.assertEqual((evidence["text"], evidence["declared_sizes"]),
+                         (total, {"20GP": 1, "20DC": 1, "40RF": 1}))
+
+    def test_empty_total_dry_alias_needs_explicit_status_and_compatible_marks(self):
+        for marks, summary in (("CAIU6448632/20DC", "TOTAL: 1X20GP, SOC."),
+                               ("CAIU6448632/20RF", "TOTAL: 1X20GP, SOC. EMPTY"),
+                               ("CAIU6448632/20DC/20RF", "TOTAL: 1X20GP, SOC. EMPTY")):
+            with self.subTest(marks=marks, summary=summary):
+                result = parse_manifest(self.workbook([
+                    ["B/L NO:", marks, "BL-1", summary], [PARTY, "", "", ""],
+                ]))
+                record, = result["records"]
+                self.assertEqual((record["FE_Status"], record["Operator"]), ("", "VMC"))
+                self.assertNotIn("empty_total_evidence", record["raw"])
+
     def test_rf_empty_is_exact_status_on_detail(self):
         session = process_manifest(self.standard([
             "DEMU1234567 001237 40RF 4.3 SOC RF EMPTY",
@@ -304,6 +574,17 @@ class Vimc110Tests(unittest.TestCase):
         empty, full = session.records
         self.assertEqual((empty["FE_Status"], empty["Weight_Value"], full["FE_Status"]), ("E", 4.3, "F"))
         self.assertNotIn("VIMC_STATUS_GOODS_CONFLICT", {issue["code"] for issue in session.validate()})
+
+    def test_dotted_owner_does_not_invert_empty_status(self):
+        for status in ("SOC EMPTY", "SOC. EMPTY", "SOC RF EMPTY", "SOC. RF EMPTY"):
+            with self.subTest(status=status):
+                session = process_manifest(self.workbook([
+                    ["B/L NO:", "", "BL-1", ""],
+                    [PARTY, "", "", f"DEMU1234567 001237 20RF 4 {status}"],
+                ]), "VIMC")
+                record, = session.records
+                self.assertEqual((record["FE_Status"], record["Operator"]), ("E", "SVM"))
+                self.assertEqual(len(build_port_rows(session)[1]), 1)
 
     def test_hc_height_and_reefer_evidence_resolve_to_exportable_warning(self):
         marks = "DEMU1234567/40RF"

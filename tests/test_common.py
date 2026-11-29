@@ -42,10 +42,10 @@ class CommonTests(unittest.TestCase):
         self.assertEqual(parse_weight("0 KGS")["unit"], "TONS")
 
     def test_empty_status_is_distinct_from_goods_text(self):
-        for phrase in ("EMPTY", "SOC EMPTY", "COC EMPTY", "EMPTY CONTAINER", "RỖNG", "CONTAINER RỖNG", "NO CARGO"):
+        for phrase in ("EMPTY", "SOC EMPTY", "SOC. EMPTY", "S.O.C. EMPTY", "COC. RF EMPTY", "COC EMPTY", "EMPTY CONTAINER", "RỖNG", "CONTAINER RỖNG", "NO CARGO"):
             with self.subTest(phrase=phrase):
                 self.assertTrue(is_explicit_empty(phrase))
-        for goods in ("EMPTY BOTTLES", "EMPTY BAGS", "NO CARGO CLAIMED BUT GOODS PRESENT", "FULL", ""):
+        for goods in ("EMPTY BOTTLES", "SOC. EMPTY BOTTLES", "SOCIETY EMPTY", "EMPTY BAGS", "NO CARGO CLAIMED BUT GOODS PRESENT", "FULL", ""):
             self.assertFalse(is_explicit_empty(goods))
 
     def test_text_normalization_preserves_original_values(self):
@@ -70,6 +70,17 @@ class CommonTests(unittest.TestCase):
             sheet["D1"] = "=1+1"
             sheet["E1"] = "=LITERAL"
             sheet["E1"].data_type = "s"
+            for col, value, fmt in (("F", 123, "000000;[Red]-000000"),
+                                    ("G", 0, "000000;-000000;000"),
+                                    ("H", 123, '[>99]000000;000'),
+                                    ("I", -123, "000000;-000000"),
+                                    ("J", 12.5, "000000;[Red]-000000"),
+                                    ("K", 123, r"000000;[Red]\-000000"),
+                                    ("L", 0, r'000000;"negative;literal";000'),
+                                    ("M", 0, r"000000;\;000000;0000"),
+                                    ("N", 123, '000000;"unterminated')):
+                sheet[f"{col}1"] = value
+                sheet[f"{col}1"].number_format = fmt
             book.save(path)
             book.close()
             name, frame = read_workbook(path)[0]
@@ -79,6 +90,8 @@ class CommonTests(unittest.TestCase):
             self.assertEqual(frame.iloc[0, 2], 12.5)
             self.assertEqual(frame.iloc[0, 3], "")
             self.assertEqual(frame.iloc[0, 4], "=LITERAL")
+            self.assertEqual(list(frame.iloc[0, 5:14]), ["000123", "000", 123, -123, 12.5,
+                                                       "000123", "000", "0000", 123])
             renamed = path.with_suffix(".xls")
             path.rename(renamed)
             self.assertEqual(read_workbook(renamed)[0][1].iloc[0, 1], "000123")

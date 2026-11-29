@@ -7,8 +7,9 @@ Status: ACTIVE
 - Project: Manifest_Cleaner
 - Current mode: REVIEW
 - Active phase: REVIEW
-- Active role: ORCHESTRATOR
-- Next allowed move: Independent implementation review of MC61-MC63, then operator TOS import test (MC64); commit MC52 then MC3 separately when the operator asks.
+- Active role: COMMIT_STEWARD
+- Active tranche: MC2-CARRIER-PARSER-2026-11-30
+- Next allowed move: Commit and push the reviewed three-carrier repair to the project origin main. Port acceptance remains open.
 - Parked operator checkpoint: none
 
 ## Seven-Step Control Chain
@@ -491,3 +492,40 @@ Ngày 26-11-2026, operator yêu cầu commit, push và dựng EXE. Mô hình đ�
 - Chưa kiểm: xuất Excel và import file có giá trị cố định vào TOS. Chưa kiểm trên máy Cảng. Excel thật chưa được mở trong môi trường này.
 
 Còn mở: operator import thử `Manifest/Test/FF2643S_APP_TEMPLATE_DOI_BL_v2.xlsx` vào TOS. Reviewer độc lập cho MC3 và MC64 chưa có.
+
+
+## MC2 VIMC SOC repair, 29-11-2026
+
+- INTAKE. Operator asked to clear activation and fix the missed SOC declared in a supplied VIMC manifest. R2. The data and derived output stay local. Prior TOS next move is preserved in the previous state above and resumes after this bounded repair returns for review.
+- DESIGN. Reuse the VIMC adapter's B/L total confirmation, existing SVM/VMC map, and row evidence preview. A summary must never act as a forward scope heading. Allow comma and omitted F/E in a structured single-size owner total. For the witnessed 20GP summary / 20DC detail pair, require the same container's separate, consistent 20GP MARKS evidence. Derive ownership only, preserving F/E, source size, and the current 47-column TOS format.
+- SPEC. The exact reported case must change one output from VMC to SVM and retain the summary's sheet/row/column/line on that record. The match requires a unique B/L total after all eligible detail, exact unique container count, corroborated size, and compatible explicit owner and F/E where present. Conflicts, wrong quantity or size, and nontrailing totals must not assign SOC. Test positive and negative examples using synthetic rows, then independently compare the real replay and saved TOS workbook against baseline.
+- WORK_ORDER. Apply the existing authorized [compatibility packet](../../docs/work_orders/WO_MC_LEGACY_COMPAT.md), narrowing to MC51 and MC54. No changes to its approved bytes, broader carrier work, old 16-column output, public release or Port import. Worker writes the VIMC adapter and tests. Session steward records continuity and review. Local Windows build goes in a separate dist folder. Base 299ead3. The review records material file hashes for the working-tree patch and EXE. The material commit marker remains pending.
+- Activation. Restoring the UTF-8 BOM reproduced the existing receipt SHA-256 while preserving the decoded manifest. The trusted doctor passed 29/29 and pre-dispatch passed 7/7 for the existing packet. Independent read-only reviewer confirmed the byte identity and scope. No new activation decision was issued.
+- BUILD acknowledgment. Current Core 5e31218cb0942839d075a324f8696e84b004d7ee, CORE_ONLY and PINNED_CORE, trần R2, live evidence YES for governance claims. Same active handoff, no parked checkpoint. Local role ORCHESTRATOR, with SPEC_AUTHOR and WORK_ORDER_AUTHOR duties above. Dispatch work to an IMPLEMENTATION_WORKER, with independent REVIEWER after return.
+- REVIEW acknowledgment. The independent reviewer received the Sol 6.2 Medium worker patch and the trusted worker-return gate passed 7/7. The reviewer owns local workbook replay, full regression and Windows build verification.
+- REVIEW result. The final worker patch passed all 352 tests. The real workbook retained 152 rows, and one operator value changed to SVM. The new one-file EXE reproduced the count and exported the same 47-column TOS data as the source run. The [review record](../../docs/reviews/MC2_VIMC_SOC_REVIEW.md) records exact file hashes and checks. Local material remains in REVIEW. Port-machine and TOS acceptance remain at the existing operator checkpoint.
+
+
+### Operator correction on 20-foot dry sizes and SOC punctuation
+
+- INTAKE. Operator confirmed that 20GP and 20DC both mean 20-foot dry and identified the period after SOC as another input variation to support.
+- Causal review. The first repair proved the supplied workbook and its undotted S184 line, but required an extra MARKS declaration for one direction of the size pair. Its whole-line grammar required SOC/COC without a period. Those two restrictions explain why equivalent sizes without MARKS and a dotted ownership token need separate regression cases. Preserve the earlier verified artifact as baseline.
+- DESIGN and SPEC. Compare 20GP and 20DC symmetrically as one size class when establishing ownership from a VIMC total. The class permits the usual apostrophe and spacing in summary text without changing recorded size or F/E. Missing MARKS does not prevent matching this size pair, while contradictory MARKS still requires review. Accept a period after SOC or COC in a structured total and retain the text exactly as supplied. Keep unique-count, order, B/L, conflicting ownership and explicit status checks.
+- WORK_ORDER. Same authorized WO_MC_LEGACY_COMPAT packet, VIMC and MC51/MC54, R2. The worker scope is the VIMC adapter and synthetic VIMC tests. Root reviews the production sample locally, reruns the suite and verifies a separate Windows EXE. Current TOS format and acceptance checkpoint apply.
+- BUILD acknowledgment. Core 5e31218cb0942839d075a324f8696e84b004d7ee, CORE_ONLY/PINNED_CORE, live evidence YES for governance claims, no parked checkpoint. The orchestrator holds spec and work-order duties. Implementation goes to the existing worker and review remains independent.
+- REVIEW acknowledgment. The worker returned the revised code and synthetic cases. Trusted worker-return passed 7/7, and the independent reviewer reproduced the behavior from the local source workbook and dotted synthetic cases.
+- REVIEW result. The 355-test suite passed. The separate Windows build exported SVM for both dotted dry aliases and VMC for the mismatched size. The business XLS replay retained the same 152-row TOS output as the first repair. Material hashes and the EXE path are in the existing review record. The local patch stays in REVIEW and the existing TOS acceptance checkpoint remains open.
+
+### 2026-11-29 — three-carrier parser audit
+
+ORCHESTRATOR/REVIEWER rehydrated the active REVIEW state and the pinned Core at 5e31218c. BOOTSTRAP_MIGRATION_PENDING. The operator requested a read-only review of fixed recognition rules, defaults and layout assumptions across VIMC, VOSCO and VINAFCO. Finite verification used disposable synthetic workbooks. Reproductions, source locations, control cases and proposed repair order are in `docs/reviews/CARRIER_PARSER_AUDIT_2026-11-29.md`. Findings are open. The audited application and previous EXE remain at the preceding revision.
+
+### 2026-11-30 — three-carrier audit repair
+
+INTAKE/DESIGN/SPEC. Operator authorized repair of the three-carrier audit. Keep source coordinates, prevent silent export of conflicts or lost candidates, recognize equivalent declared dry sizes and preserve positive zero-padded seals. Ambiguous new syntax requires review. Validate the report's paired controls, existing regressions and local manifest. No business workbook changes.
+WORK_ORDER/BUILD acknowledgment. ORCHESTRATOR holds SPEC_AUTHOR and WORK_ORDER_AUTHOR duties. Existing WO_MC_LEGACY_COMPAT covers MC51–54, carrier modules, shared workbook reader and focused tests. Three workers own separate carrier slices. VINAFCO worker also owns shared EMPTY and seal reading. Root independently reviews and verifies local packaging. Core 5e31218c, R2, live governance evidence YES, no parked checkpoint. BOOTSTRAP_MIGRATION_PENDING.
+
+REVIEW acknowledgment. Three independent carrier implementation slices returned under the MC2 work order. Root assumed REVIEWER for code, export and packaging checks. Reviewer-local display repair adds Vietnamese titles for newly surfaced ownership and layout issues. The previous causal audit is linked above. Corrections during review covered mixed-size B/L totals and Excel's native BIFF8 negative-format escape.
+Independent local review passed 372 tests, native XLS and XLSX seal round trips, 12 synthetic cases and the unchanged 152-row MB2640S export. The separately packaged EXE was verified against source and exercised in Windows. See the three-carrier audit for the artifact fingerprint. Review remains open for Port acceptance.
+
+COMMIT_STEWARD acknowledgment. Operator authorized GitHub push to CVF-Ecosystem/Manifest_Cleaner. Publish the source, tests, review records and the reconciled CVF pin and activation receipt. Retain Port acceptance in REVIEW. BOOTSTRAP_MIGRATION_PENDING.

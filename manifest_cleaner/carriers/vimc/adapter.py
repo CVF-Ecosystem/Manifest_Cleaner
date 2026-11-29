@@ -5,6 +5,7 @@ No GUI, networking, vessel lookup or filename-based parser selection is used.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from pathlib import Path
 import re
@@ -22,18 +23,30 @@ SOURCE_COMMIT = "03e0d34e3fe4a27d8d2ce0d54d96ea9275370436"
 PROFILE_VERSION = "vimc-1.3.3"
 _BL_MARKER = re.compile(r"\bB\s*/?\s*L\s*NO\.?\s*:", re.I)
 _PARTY_MARKER = re.compile(r"^\s*([123])\s*[).]\s*(.*)$")
-_TRAILING_OWNER_TOTAL = re.compile(
-    r"TOTAL\s*:\s*(\d{1,6})\s*[X×]\s*((?:20|40|45)'?[A-Z]{2,4})\s+(SOC|COC)\s+(LADEN|EMPTY)"
+_SUMMARY_PREFIX = re.compile(r"^[ \t]*(?:TOTAL|T[OỔ]NG)\b", re.I | re.M)
+_OWNER_WORD = r"(?:SOC|COC|S\.O\.C|C\.O\.C)\b\.?"
+_OWNER_TOKEN = re.compile(rf"\b{_OWNER_WORD}")
+_INLINE_TOTAL = re.compile(
+    rf"(?<!\w)(?:TOTAL|T[OỔ]NG)\s*:(?=\s*(?:\d+\s*[X×]\s*(?:20|40|45)|{_OWNER_WORD}))", re.I,
 )
-_EMPTY_TOTAL_ITEM = r"(\d{1,6})\s*[X×]\s*((?:20|40|45)'?[A-Z0-9]{2,4})"
+_OWNER_SUFFIX = re.compile(rf"(?:^|[\s,;/])(?P<owners>{_OWNER_WORD}(?:[\s,;/]+{_OWNER_WORD})*)$")
+_TOTAL_SIZE_PREFIX = r"(?:20|40|45)\s*'?\s*"
+_HEADING_QUANTITY = rf"\(?\d+\)?\s*[X×]\s*{_TOTAL_SIZE_PREFIX}[A-Z0-9]{{2,4}}"
+_TOTAL_ITEM = rf"(\d{{1,6}})\s*[X×]\s*({_TOTAL_SIZE_PREFIX}[A-Z0-9]{{2,4}})"
+_TOTAL_SIZES = rf"(?P<sizes>{_TOTAL_ITEM}(?:\s*[,;+&]\s*{_TOTAL_ITEM})*)"
+_TRAILING_OWNER_TOTAL = re.compile(
+    rf"TOTAL\s*:\s*{_TOTAL_SIZES}(?:\s*,\s*|\s+)"
+    r"(?P<owner>SOC|COC)\.?(?:\s+(?P<status>LADEN|EMPTY))?"
+)
 _EMPTY_MARKS_TOTAL = re.compile(
-    rf"TOTAL\s*:\s*(?P<sizes>{_EMPTY_TOTAL_ITEM}(?:\s*[,;+&]\s*{_EMPTY_TOTAL_ITEM})*)"
-    r"\s*,?\s*(?P<owner>SOC|COC)\s+(?:RF\s+)?EMPTY"
+    rf"TOTAL\s*:\s*{_TOTAL_SIZES}"
+    r"\s*,?\s*(?P<owner>SOC|COC)\.?\s+(?:RF\s+)?EMPTY"
 )
 _COMPACT_IDENTIFIER = re.compile(r"[A-Z]{4}\d{4,6}")
 _COMPACT_MARK = re.compile(r"(?P<identifier>[A-Z]{4}[0-9]{4,6})[ \t]*/[ \t]*(?P<size>[A-Z0-9']{2,5})")
 _WEIGHTED_LAYOUTS = {"weight_first_tons", "description_first_kg"}
 _ROLES = {"1": "Shipper", "2": "Consignee", "3": "Notify"}
+_HEADER_FIELDS = {"party", "marks", "description"}
 _PORT_TYPE_ALIASES = {"22R0": "20RF", "20FL": "20FR", "40FL": "40FR", "45RH": "45RF"}
 
 
@@ -106,26 +119,33 @@ def _header_columns(values):
     columns = {}
     for index, value in enumerate(values):
         cell = normalize_text(value).lower()
-        if "marks" in cell:
+        if "marks" in cell or "ky ma hieu" in cell:
             columns.setdefault("marks", index)
         if any(word in cell for word in ("description", "discription", "packages", "mo ta hang")):
             columns.setdefault("description", index)
         if any(word in cell for word in ("shipper", "consignee", "particulars", "nguoi gui", "chu hang")):
             columns.setdefault("party", index)
+        if re.fullmatch(r"(?:b\s*/?\s*l(?:\s*no\.?)?|van don)", cell):
+            columns.setdefault("bl", index)
     return columns
 
 
 def _find_header(frame):
-    for index in range(min(20, len(frame))):
-        columns = _header_columns(frame.iloc[index].tolist())
-        if len(columns) >= 2 and len(set(columns.values())) >= 2:
+    partial = (None, {})
+    for index, values in enumerate(frame.itertuples(index=False, name=None)):
+        columns = _header_columns(values)
+        positions = {columns[field] for field in _HEADER_FIELDS & columns.keys()}
+        if len(positions) == len(_HEADER_FIELDS):
             return index, columns
-    return None, {}
+        if partial[0] is None and len(positions) >= 2:
+            partial = index, columns
+    return partial
 
 
 def _status(text):
     """Read explicit container-status phrases; goods containing EMPTY are goods."""
     cleaned = normalize_text(text).strip(" ;,.:")
+    cleaned = _OWNER_TOKEN.sub(lambda match: match[0].replace(".", ""), cleaned)
     if is_explicit_empty(cleaned) or re.fullmatch(r"(?:SOC|COC) RF EMPTY", cleaned):
         return "E"
     # Some existing manifests put the quantity/type before the status.
@@ -138,9 +158,22 @@ def _status(text):
     return None
 
 
-def _owner(text):
-    words = set(re.findall(r"\b(?:SOC|COC)\b", normalize_text(text)))
-    return next(iter(words)) if len(words) == 1 else None
+def _owner_labels(text, *, heading=False):
+    normalized = normalize_text(text).strip(" ;,:")
+    labels = {label.replace(".", "") for label in _OWNER_TOKEN.findall(normalized)}
+    if not labels:
+        return set()
+    remainder = _OWNER_TOKEN.sub("", normalized).strip(" ;,/:.-")
+    if not remainder or _status(remainder) or remainder == "RF EMPTY" or _status(normalized):
+        return labels
+    if heading:
+        remainder = re.sub(rf"^(?:{_HEADING_QUANTITY})(?:\s+|$)", "", remainder)
+        remainder = re.sub(rf"(?:^|\s+)(?:{_HEADING_QUANTITY})$", "", remainder).strip(" ;,/:.-")
+        return labels if not remainder or _status(remainder) else set()
+    suffix = _OWNER_SUFFIX.search(normalized)
+    if suffix and not re.search(r"\b(?:NO|NON|NOT)\s*[-/]?\s*$", normalized[:suffix.start("owners")]):
+        return {label.replace(".", "") for label in _OWNER_TOKEN.findall(suffix["owners"])}
+    return set()
 
 
 def _new_group(bl_no="", source_row=None):
@@ -149,17 +182,24 @@ def _new_group(bl_no="", source_row=None):
             "description": [], "marks": [], "other": [], "bl_evidence": []}
 
 
-def _extract_bl(values):
-    first = text_value(values[0]) if values else ""
-    match = _BL_MARKER.search(first)
-    if not match:
-        return None, []
-    inline = first[match.end():].strip().split()
+def _extract_bl(values, *, bl_column):
+    label = None
+    for col, value in enumerate(values):
+        text = text_value(value)
+        match = _BL_MARKER.search(text) if col == 0 else _BL_MARKER.match(text)
+        if match:
+            label = col, text, match.end()
+            break
+    if label is None:
+        return None, [], set()
+    col, text, end = label
+    inline = text[end:].strip().split()
     inline = inline[0] if inline else ""
-    # Keep the existing third-column contract, with an inline fallback.
-    third = text_value(values[2]).split()[0] if len(values) > 2 and text_value(values[2]) else ""
-    evidence = [{"position": "third_column", "value": third}, {"position": "inline", "value": inline}]
-    return third or inline, evidence
+    declared = text_value(values[bl_column]).split() if bl_column < len(values) and bl_column != col else []
+    declared = declared[0] if declared else ""
+    evidence = [{"position": "third_column" if bl_column == 2 else "bl_column", "value": declared,
+                 "source_column": bl_column + 1}, {"position": "inline", "value": inline, "source_column": col + 1}]
+    return declared or inline, evidence, {col, bl_column}
 
 
 def _read_party(group, text, row=None, col=None, *, allow_continuation=True):
@@ -173,7 +213,7 @@ def _read_party(group, text, row=None, col=None, *, allow_continuation=True):
         if match:
             group["party_role"] = _ROLES[match.group(1)]
             line = match.group(2).strip()
-        elif split_container_segments(line) or _BL_MARKER.search(line) or re.match(r"^\s*(?:TOTAL|TONG)\b", normalize_text(line)):
+        elif split_container_segments(line) or _BL_MARKER.search(line) or _SUMMARY_PREFIX.match(normalize_text(line)):
             group["party_role"] = None
             continue
         elif group["party_role"]:
@@ -200,74 +240,150 @@ def _read_party_row(group, values, row, party_col, *, allow_continuation):
 
 
 def _entries(value, row, col):
-    return [{"text": line.strip(), "row": row, "col": col, "line": line_index}
-            for line_index, line in enumerate(text_value(value).splitlines(), 1) if line.strip()]
+    # Preserve the original line offset in summary cells while retaining the
+    # existing record IDs for ordinary multiline detail and MARKS cells.
+    cell_text = value if isinstance(value, str) and _SUMMARY_PREFIX.search(value) else text_value(value)
+    entries = []
+    for line_index, line in enumerate(cell_text.splitlines(), 1):
+        if not line.strip():
+            continue
+        entry = {"text": line if _SUMMARY_PREFIX.match(line) else line.strip(),
+                 "row": row, "col": col, "line": line_index}
+        totals = list(_INLINE_TOTAL.finditer(line))
+        if (not totals or not split_container_segments(line[:totals[0].start()])
+                or not _OWNER_TOKEN.search(normalize_text(line[totals[0].start():]))):
+            entries.append(entry)
+            continue
+        starts = [match.start() for match in totals]
+        entries.append({**entry, "text": line[:starts[0]].rstrip(" ;|\t"), "source_text": line})
+        for start, end in zip(starts, starts[1:] + [len(line)]):
+            entries.append({**entry, "text": line[start:end].rstrip(" ;|\t"), "offset": start + 1,
+                            "source_text": line})
+    return entries
 
 
-def _add_issue(issues, code, message, *, record=None, severity="warning", field=None, sheet=None, row=None):
-    issues.append(issue(code, message, severity=severity,
-                        record_id=record.get("record_id") if record else None, field=field,
-                        source_row=record.get("source_row") if record else row,
-                        source_sheet=record.get("source_sheet") if record else sheet))
+def _entry_order(entry):
+    return entry["row"], entry["line"], entry.get("offset", 0)
+
+
+def _preheader_entries(frame, header_index):
+    for row, values in enumerate(frame.iloc[:header_index].itertuples(index=False, name=None), 1):
+        for col, value in enumerate(values):
+            for entry in _entries(value, row, col):
+                for container, segment in split_detail_segments(entry["text"]):
+                    if re.fullmatch(r"[A-Z]{4}\d{7}", container) or parse_structured_line(segment)["size_type"]:
+                        yield entry
+                        break
+
+
+def _add_issue(issues, code, message, *, record=None, severity="warning", field=None, sheet=None, row=None, entry=None):
+    item = issue(code, message, severity=severity,
+                 record_id=record.get("record_id") if record else None, field=field,
+                 source_row=entry["row"] if entry else record.get("source_row") if record else row,
+                 source_sheet=record.get("source_sheet") if record else sheet)
+    if entry:
+        item.update(source_column=entry["col"] + 1, source_line=entry["line"])
+    issues.append(item)
 
 
 def _source_status_markers(group):
     markers = []
     for entry in group["description"]:
-        if split_container_segments(entry["text"]) or _TRAILING_OWNER_TOTAL.fullmatch(normalize_text(entry["text"])):
+        normalized = normalize_text(entry["text"])
+        if _SUMMARY_PREFIX.match(normalized) or split_container_segments(entry["text"]):
             continue
-        status, owner = _status(entry["text"]), _owner(entry["text"])
-        if status or owner:
-            markers.append({**entry, "status": status, "owner": owner})
+        status = _status(normalized)
+        owners = _owner_labels(normalized, heading=True)
+        if status or owners:
+            markers.append({**entry, "status": status, "owners": owners})
     return markers
 
 
-def _context(entry, markers, *, marks=False):
+def _owner_total_entries(group):
+    for entry in group["description"]:
+        normalized = normalize_text(entry["text"])
+        if _SUMMARY_PREFIX.match(normalized) and _OWNER_TOKEN.search(normalized):
+            yield entry, normalized
+
+
+def _fragment_position(entry):
+    return (*_entry_order(entry), entry["col"] + 1)
+
+
+def _summary_size_token(size):
+    return re.sub(r"[\s']", "", size)
+
+
+def _owner_summary_size(size):
+    token = _summary_size_token(size)
+    return "20DC" if token == "20GP" else token
+
+
+def _declared_total_sizes(match):
+    declared = Counter()
+    expected = Counter()
+    for quantity, size in re.findall(_TOTAL_ITEM, match["sizes"]):
+        declared[_summary_size_token(size)] += int(quantity)
+        expected[_owner_summary_size(size)] += int(quantity)
+    return declared, expected
+
+
+def _mark_size_candidates(mark):
+    return {_summary_size_token(size) for size in mark["size_candidates"]}
+
+
+def _context(entry, markers, detail_positions, *, marks=False):
     # A later EMPTY heading must not retroactively change earlier loaded rows.
-    status, owner = None, None
-    prior = [marker for marker in markers if marker["row"] < entry["row"] or
-             (marker["row"] == entry["row"] and (marks or marker["line"] < entry["line"]))]
+    prior = [marker for marker in markers if _entry_order(marker) < _entry_order(entry)
+             or (marks and marker["row"] == entry["row"])]
+    status = next((marker["status"] for marker in reversed(prior) if marker["status"]), None)
     if marks:
         # Marks within the same cell cannot be assigned to multiple simultaneous
         # group-status headings by guessing their textual order.
         same_row = [marker for marker in prior if marker["row"] == entry["row"]]
         if len({marker["status"] for marker in same_row if marker["status"]}) > 1:
-            return None, owner
-    for marker in prior:
-        status = marker["status"] or status
-        owner = marker["owner"] or owner
-    return status, owner
+            status = None
+    owner_markers = [marker for marker in prior if marker["owners"]]
+    if owner_markers:
+        last_marker = _entry_order(owner_markers[-1])
+        previous = bisect_left(detail_positions, last_marker)
+        if previous:
+            preceding_detail = detail_positions[previous - 1]
+            owner_markers = [marker for marker in owner_markers if _entry_order(marker) > preceding_detail]
+    return status, owner_markers
 
 
 def _empty_marks_total(group, marks_by_entry, markers, settings):
     """Use a B/L-wide EMPTY total only when the entire MARKS list verifies it."""
     if not group["BL_No"]:
         return None
-    totals = [(entry, _EMPTY_MARKS_TOTAL.fullmatch(normalize_text(entry["text"])))
-              for entry in group["description"]]
-    totals = [(entry, match) for entry, match in totals if match]
+    totals = list(_owner_total_entries(group))
     if len(totals) != 1:
         return None
-    entry, match = totals[0]
+    entry, normalized = totals[0]
+    match = _EMPTY_MARKS_TOTAL.fullmatch(normalized)
+    if not match:
+        return None
     owner = match["owner"]
-    if any(marker["status"] == "F" or marker["owner"] not in (None, owner) for marker in markers):
+    if any(marker["status"] == "F" or marker["owners"] - {owner} for marker in markers):
         return None
     marks = [mark for _, found in marks_by_entry for mark in found]
     if (not marks or len(marks) != len({mark["container_no"] for mark in marks})
             or any(not is_valid_container(mark["container_no"]) or not is_supported_size_type(mark["size_type"], settings)
                    for mark in marks)):
         return None
-    declared = Counter()
-    for quantity, size in re.findall(_EMPTY_TOTAL_ITEM, match["sizes"]):
-        declared[size.replace("'", "")] += int(quantity)
-    actual = Counter(mark["size_type"].replace("'", "") for mark in marks)
-    if dict(declared) != dict(actual):
+    declared, expected = _declared_total_sizes(match)
+    actual = Counter(_owner_summary_size(mark["size_type"]) for mark in marks)
+    if dict(expected) != dict(actual) or any(
+        {_owner_summary_size(size) for size in _mark_size_candidates(mark)} != {_owner_summary_size(mark["size_type"])}
+        for mark in marks
+    ):
         return None
-    return {"text": entry["text"], "source_row": entry["row"], "source_column": entry["col"] + 1,
-            "source_line": entry["line"], "owner": owner, "declared_sizes": dict(declared)}
+    return entry, {"text": entry["text"], "source_row": entry["row"], "source_column": entry["col"] + 1,
+                   "source_line": entry["line"], "owner": owner, "declared_sizes": dict(declared)}
 
 
-def _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner, settings):
+def _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner_markers, settings):
     shipper = "\n".join(group["Shipper"]).strip()
     consignee = "\n".join(group["Consignee"]).strip()
     notify = "\n".join(group["Notify"]).strip()
@@ -279,7 +395,12 @@ def _base_record(group, entry, segment_index, source_file, sheet, parsed, status
                                      number_format=settings.get("number_format", "legacy"))
     context_status = status
     own_status = _status(parsed.get("description", ""))
-    own_owner = _owner(parsed.get("description", ""))
+    owner_sources = [(marker, marker["owners"]) for marker in owner_markers]
+    own_owners = _owner_labels(parsed.get("description", ""))
+    if own_owners:
+        owner_sources.append((entry, own_owners))
+    owners = {label for _, labels in owner_sources for label in labels}
+    owner = next(iter(owners)) if len(owners) == 1 else None
     status = own_status or status
     description = normalize_text(parsed.get("description", ""))
     if status is None and description and parsed.get("layout") not in {"unparsed", "ambiguous", "marks_incomplete"}:
@@ -290,7 +411,7 @@ def _base_record(group, entry, segment_index, source_file, sheet, parsed, status
         "BL_No": group["BL_No"], "Master_BL_Group_ID": group["BL_No"],
         "Container_No": parsed.get("container_no", ""), "Seal_No": parsed.get("seal_no"),
         "Size_Type": parsed.get("size_type") or "", "VTOS_Size": "",
-        "Operator": CARRIER_PROFILES["VIMC"].operator((own_owner or owner) == "SOC"),
+        "Operator": CARRIER_PROFILES["VIMC"].operator(owner == "SOC"),
         "FE_Status": status or "", "Weight_Value": weight_result["value"] if weight_result is not None else None,
         "Weight_Unit": "TONS" if weight_result is not None else None,
         "Weight_Kind": settings["weight_kind"], "Description": description,
@@ -298,9 +419,10 @@ def _base_record(group, entry, segment_index, source_file, sheet, parsed, status
         "Cleaned_Consignee_Name_For_Output": _clean_party_name(consignee),
         "Confidence": 100 if parsed.get("layout") in {"weight_first_tons", "description_first_kg", "marks_empty", "explicit_empty_detail"} else 0,
         "Warning": "", "source_file": source_file, "source_sheet": sheet, "source_row": entry["row"],
-        "raw": {"text": parsed.get("raw_line", entry["text"]), "source_cell": entry["text"],
+        "raw": {"text": parsed.get("raw_line", entry["text"]), "source_cell": entry.get("source_text", entry["text"]),
                 "source_column": entry["col"] + 1, "source_line": entry["line"],
                 "container_no": parsed.get("container_no", ""), "size_type": parsed.get("size_type"),
+                "size_text": parsed.get("size_text"),
                 "seal": parsed.get("seal_no"), "weight": parsed.get("weight_raw"),
                 "weight_source_unit": weight_result["source_unit"] if weight_result is not None else parsed.get("weight_unit"),
                 "description": parsed.get("description", ""), "layout": parsed.get("layout"),
@@ -309,7 +431,10 @@ def _base_record(group, entry, segment_index, source_file, sheet, parsed, status
                 "party_evidence": [dict(item) for item in group["party_evidence"]],
                 "notify": "\n".join(group["Notify"]), "status_source": status_source,
                 "context_status": context_status, "row_status": own_status, "source_bill": group["BL_No"],
-                "ownership": own_owner or owner},
+                "ownership": owner,
+                "owner_evidence": [{"text": source["text"], "source_sheet": sheet, "source_row": source["row"],
+                                    "source_column": source["col"] + 1, "source_line": source["line"],
+                                    "owners": sorted(labels)} for source, labels in owner_sources]},
         "rules": [f"{PROFILE_VERSION}:{parsed.get('layout', 'unparsed')}", f"fe:{status_source}", "vimc_operator_svm_vmc", "vimc_legacy_vtos_mapping", "preserve_source_physical_type"],
     }
     if status == "E" and not description:
@@ -352,35 +477,53 @@ def is_corroborated_compact_identifier(record):
     return False
 
 
-def _apply_trailing_owner_total(group, records):
+def _apply_trailing_owner_total(group, records, markers):
     if not records or not group["BL_No"]:
         return
-    totals = []
-    for entry in group["description"]:
-        match = _TRAILING_OWNER_TOTAL.fullmatch(normalize_text(entry["text"]))
-        if match:
-            totals.append((entry, int(match[1]), match[2].replace("'", ""), match[3], match[4]))
+    totals = list(_owner_total_entries(group))
     if len(totals) != 1:
         return
-    entry, quantity, size, owner, status = totals[0]
-    expected_fe = "E" if status == "EMPTY" else "F"
-    if (quantity != len(records) or quantity != len({record["Container_No"] for record in records})
-            or any(record["Size_Type"].replace("'", "") != size
+    entry, normalized = totals[0]
+    match = _TRAILING_OWNER_TOTAL.fullmatch(normalized)
+    if not match:
+        return
+    declared, expected = _declared_total_sizes(match)
+    actual = Counter(_owner_summary_size(record["Size_Type"]) for record in records)
+    quantity, owner, status = sum(declared.values()), match["owner"], match["status"]
+    expected_fe = {"EMPTY": "E", "LADEN": "F"}.get(status)
+    if any(marker["owners"] - {owner}
+           or (expected_fe and marker["status"] not in (None, expected_fe)) for marker in markers):
+        return
+    if (dict(expected) != dict(actual) or quantity != len({record["Container_No"] for record in records})
+            or any(record["raw"].get("marks_size_conflict")
                    or record["raw"].get("detail_source") != "description"
                    or record["raw"]["layout"] not in _WEIGHTED_LAYOUTS
-                   or (record["source_row"], record["raw"]["source_line"]) >= (entry["row"], entry["line"])
-                   or record["FE_Status"] != expected_fe
+                   or record["Weight_Value"] is None
+                   or (record["source_row"], record["raw"]["source_line"], record["raw"].get("source_offset", 0)) >= _entry_order(entry)
+                   or (expected_fe and record["FE_Status"] != expected_fe)
+                   or record["raw"]["context_status"] not in (None, record["FE_Status"])
                    or record["raw"]["ownership"] not in (None, owner)
-                   or len(set(re.findall(r"\b(?:SOC|COC)\b", record["Description"]))) > 1
+                   or any(set(source["owners"]) - {owner} for source in record["raw"]["owner_evidence"])
                    for record in records)):
         return
+    affected = []
     for record in records:
         if record["raw"]["ownership"] is None:
             record["Operator"] = CARRIER_PROFILES["VIMC"].operator(owner == "SOC")
-            record["raw"]["ownership_total"] = {"text": entry["text"], "source_row": entry["row"],
+            record["raw"]["ownership_total"] = {
+                "text": entry["text"], "source_sheet": record["source_sheet"], "source_row": entry["row"],
                 "source_column": entry["col"] + 1, "source_line": entry["line"], "owner": owner,
-                "quantity": quantity, "size_type": size}
+                "quantity": quantity,
+            }
+            if len(declared) == 1:
+                record["raw"]["ownership_total"]["size_type"] = next(iter(declared))
+            else:
+                record["raw"]["ownership_total"]["declared_sizes"] = dict(declared)
+            if entry.get("offset"):
+                record["raw"]["ownership_total"]["source_offset"] = entry["offset"]
             record["rules"].append("vimc_ownership_from_corroborated_bl_total")
+            affected.append(record)
+    return entry, affected
 
 
 def _validate_record(record, parsed, issues):
@@ -421,6 +564,9 @@ def _validate_record(record, parsed, issues):
         _add_issue(issues, "VIMC_STATUS_GOODS_CONFLICT", "Nhóm vận đơn ghi rỗng nhưng dòng container có mô tả hàng; đã giữ nguyên mô tả, cần kiểm tra F/E.", record=record, severity="error", field="FE_Status")
     if record["raw"].get("context_status") and record["raw"].get("row_status") and record["raw"]["context_status"] != record["raw"]["row_status"]:
         _add_issue(issues, "VIMC_STATUS_SCOPE_CONFLICT", "Trạng thái đầy/rỗng của dòng container khác tiêu đề nhóm trước đó; đã giữ trạng thái ghi trực tiếp trên dòng để kiểm tra.", record=record, severity="error", field="FE_Status")
+    if len({label for source in record["raw"]["owner_evidence"] for label in source["owners"]}) > 1:
+        _add_issue(issues, "VIMC_OWNER_CONFLICT", "Khai báo SOC và COC mâu thuẫn; đã giữ các vị trí nguồn để đối chiếu.",
+                   record=record, severity="error", field="Operator")
     evidence = [item["value"] for item in record["raw"]["bl_evidence"] if item["value"]]
     if len(set(evidence)) > 1:
         _add_issue(issues, "VIMC_BL_CONFLICT", "Số vận đơn trong cột thứ ba khác số ghi cạnh nhãn B/L; đã giữ cả hai nguồn.", record=record, severity="error", field="BL_No")
@@ -432,7 +578,7 @@ def _reconcile_marks_size(record, settings, issues):
     detail_size = record["Size_Type"].replace("'", "")
     if not marks or not detail_size:
         return
-    mark_sizes = {text_value(mark.get("size_type")).replace("'", "") for mark in marks}
+    mark_sizes = {size for mark in marks for size in _mark_size_candidates(mark)}
     if (detail_size == "40HC" and mark_sizes == {"40RF"} and record["FE_Status"] == "F"
             and raw["detail_source"] == "description"
             and re.match(r"^(?:RF|REEFER)\b", record["Description"])):
@@ -447,6 +593,7 @@ def _reconcile_marks_size(record, settings, issues):
                    record=record, field="Size_Type")
     elif any(size and size != detail_size and SIZE_TO_ISO.get(size) != record.get("Physical_ISO_Size")
              for size in mark_sizes):
+        raw["marks_size_conflict"] = True
         _add_issue(issues, "VIMC_MARKS_SIZE_CONFLICT",
                    "Kích cỡ trong MARKS khác dòng chi tiết container; đã giữ cả hai nguồn.",
                    record=record, severity="error", field="Size_Type")
@@ -455,8 +602,8 @@ def _reconcile_marks_size(record, settings, issues):
 def _finalize_group(group, source_file, sheet, settings, issues, counters, source_fragments):
     records = []
     markers = _source_status_markers(group)
-    detail_columns = {entry["col"] for entry in group["description"]}
     detail_fragments = {}
+    summary_fragments = {}
     marks_by_entry = [(entry, parse_marks_container(entry["text"])) for entry in group["marks"]]
     marked_containers = {mark["container_no"] for _, found in marks_by_entry for mark in found}
 
@@ -464,23 +611,31 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
         evidence = {"source_sheet": sheet, "source_row": entry["row"],
                     "source_column": entry["col"] + 1, "source_line": entry["line"],
                     "text": text, "status": status, "reason": reason}
+        if entry.get("offset"):
+            evidence["source_offset"] = entry["offset"]
         if record:
             evidence["record_id"] = record["record_id"]
         source_fragments.append(evidence)
         return evidence
 
-    for entry in group["description"] + group["other"]:
-        segments = split_detail_segments(entry["text"], marked_containers=marked_containers)
-        if not segments:
-            fragment(entry, entry["text"], "ignored", "Thông tin nguồn không có cấu trúc dòng container; giữ để đối chiếu.")
+    details_by_entry = [(field, entry, split_detail_segments(entry["text"], marked_containers=marked_containers))
+                        for field in ("description", "other") for entry in group[field]]
+    detail_positions = sorted({_entry_order(entry) for _, entry, segments in details_by_entry if segments})
+    for field, entry, segments in details_by_entry:
+        if not segments or _SUMMARY_PREFIX.match(normalize_text(entry["text"])):
+            evidence = fragment(entry, entry["text"], "ignored", "Thông tin nguồn không có cấu trúc dòng container; giữ để đối chiếu.")
+            if _SUMMARY_PREFIX.match(normalize_text(entry["text"])):
+                summary_fragments[_fragment_position(entry)] = evidence
         for segment_index, (_, segment) in enumerate(segments, 1):
             counters["candidate_occurrences"] += 1
             parsed = parse_structured_line(segment)
-            status, owner = _context(entry, markers)
+            status, owner_markers = _context(entry, markers, detail_positions)
             if parsed["layout"] == "unparsed" and parsed["size_type"] and (_status(parsed["description"]) == "E" or status == "E"):
                 parsed["layout"] = "explicit_empty_detail"
-            record = _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner, settings)
-            record["raw"]["detail_source"] = "description" if entry["col"] in detail_columns else "other"
+            record = _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner_markers, settings)
+            record["raw"]["detail_source"] = field
+            if entry.get("offset"):
+                record["raw"]["source_offset"] = entry["offset"]
             _validate_record(record, parsed, issues)
             records.append(record)
             counters[parsed["layout"]] += 1
@@ -492,11 +647,15 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
     by_container = defaultdict(list)
     for record in records:
         by_container[record["Container_No"]].append(record)
-    empty_total = None if records else _empty_marks_total(group, marks_by_entry, markers, settings)
+    empty_match = None if records else _empty_marks_total(group, marks_by_entry, markers, settings)
+    empty_entry, empty_total = empty_match if empty_match else (None, None)
     for entry, parsed_marks in marks_by_entry:
-        status, owner = ("E", empty_total["owner"]) if empty_total else _context(entry, markers, marks=True)
-        if not parsed_marks:
-            fragment(entry, entry["text"], "ignored", "Nội dung MARKS không có cấu trúc container được hỗ trợ; giữ nguyên để đối chiếu.")
+        status, owner_markers = (("E", [{**empty_entry, "owners": {empty_total["owner"]}}]) if empty_total
+                                 else _context(entry, markers, detail_positions, marks=True))
+        if not parsed_marks or _SUMMARY_PREFIX.match(normalize_text(entry["text"])):
+            evidence = fragment(entry, entry["text"], "ignored", "Nội dung MARKS không có cấu trúc container được hỗ trợ; giữ nguyên để đối chiếu.")
+            if _SUMMARY_PREFIX.match(normalize_text(entry["text"])):
+                summary_fragments[_fragment_position(entry)] = evidence
         for segment_index, parsed_mark in enumerate(parsed_marks, 1):
             counters["candidate_occurrences"] += 1
             container = parsed_mark["container_no"]
@@ -511,7 +670,7 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
             parsed = {**parsed_mark, "seal_no": None, "description": "EMPTY" if status == "E" else "",
                       "weight_raw": None, "weight_unit": None, "raw_line": entry["text"],
                       "layout": "marks_empty" if status == "E" else "marks_incomplete"}
-            record = _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner, settings)
+            record = _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner_markers, settings)
             record["raw"]["marks_evidence"] = [{**entry, **parsed_mark}]
             if empty_total:
                 record["raw"]["empty_total_evidence"] = dict(empty_total)
@@ -524,13 +683,32 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
             unresolved = record["raw"].get("identifier_requires_review") or parsed["layout"] == "marks_incomplete"
             fragment(entry, parsed_mark["raw"], "unresolved" if unresolved else "parsed", parsed["layout"], record)
     for record in records:
-        if record["record_id"] in detail_fragments:
+        if record["raw"].get("marks_evidence"):
             _reconcile_marks_size(record, settings, issues)
         if is_corroborated_compact_identifier(record):
             detail_fragments[record["record_id"]].update(
                 status="parsed", reason="legacy_compact_identifier_corroborated_in_marks",
             )
-    _apply_trailing_owner_total(group, records)
+    if empty_total:
+        evidence = summary_fragments[_fragment_position(empty_entry)]
+        evidence.update(status="corroborating", reason="vimc.empty_total_matches_marks")
+        if len(records) == 1:
+            evidence["record_id"] = records[0]["record_id"]
+    owner_total = _apply_trailing_owner_total(group, records, markers)
+    if owner_total:
+        entry, affected = owner_total
+        evidence = summary_fragments[_fragment_position(entry)]
+        evidence.update(status="corroborating", reason="vimc_ownership_from_corroborated_bl_total")
+        if len(affected) == 1:
+            evidence["record_id"] = affected[0]["record_id"]
+    for evidence in summary_fragments.values():
+        if evidence["status"] != "ignored" or not _OWNER_TOKEN.search(normalize_text(evidence["text"])):
+            continue
+        evidence.update(status="unresolved", reason="vimc_owner_total_requires_review")
+        location = {"row": evidence["source_row"], "col": evidence["source_column"] - 1, "line": evidence["source_line"]}
+        for record in records or [None]:
+            _add_issue(issues, "VIMC_OWNER_TOTAL_REVIEW", "Dòng tổng SOC/COC chưa khớp phạm vi, cú pháp hoặc số lượng và kích cỡ; cần đối chiếu trước khi xuất.",
+                       record=record, severity="error", field="Operator", sheet=sheet, entry=location)
     return records
 
 
@@ -575,7 +753,7 @@ def parse_manifest(path, *, settings=None, progress=None):
             if not detected:
                 walked += len(frame)
                 continue
-            _add_issue(issues, "VIMC_HEADER_NOT_FOUND", "Không nhận diện được header VIMC trong 20 dòng đầu; đã giữ các container phát hiện được để kiểm tra.", severity="error", sheet=sheet)
+            _add_issue(issues, "VIMC_HEADER_NOT_FOUND", "Không nhận diện được header VIMC; đã giữ các container phát hiện được để kiểm tra.", severity="error", sheet=sheet)
             group = _new_group()
             for index, row in enumerate(frame.itertuples(index=False, name=None), 1):
                 for col, value in enumerate(row):
@@ -584,7 +762,14 @@ def parse_manifest(path, *, settings=None, progress=None):
             walked += len(frame)
             continue
         sheets_used.append(sheet)
-        missing = {"party", "marks", "description"} - columns.keys()
+        preheader = list(_preheader_entries(frame, header_index))
+        if preheader:
+            initial = _new_group()
+            initial["other"].extend(preheader)
+            _add_issue(issues, "VIMC_PREHEADER_CONTAINER", "Đã giữ dòng container trước tiêu đề đầy đủ; cần đối chiếu bố cục và vận đơn.",
+                       severity="error", sheet=sheet, entry=preheader[0])
+            records.extend(_finalize_group(initial, source_file, sheet, settings, issues, counters, source_fragments))
+        missing = _HEADER_FIELDS - columns.keys()
         if missing:
             _add_issue(issues, "VIMC_HEADER_INCOMPLETE", "Thiếu cột VIMC cần thiết: " + ", ".join(sorted(missing)) + ". Các container phát hiện được vẫn được giữ.", severity="error", sheet=sheet, row=header_index + 1)
         group = _new_group()
@@ -594,9 +779,10 @@ def parse_manifest(path, *, settings=None, progress=None):
             if progress and index % 50 == 0:
                 progress(walked + index, max(total_rows, 1), f"VIMC: đọc {sheet}, dòng {source_row}")
             repeated_header = _header_columns(values)
-            if len(repeated_header) == 3 and len(set(repeated_header.values())) == 3:
+            if len({repeated_header[field] for field in _HEADER_FIELDS & repeated_header.keys()}) == len(_HEADER_FIELDS):
+                columns = repeated_header
                 continue
-            bl_no, evidence = _extract_bl(values)
+            bl_no, evidence, bl_columns = _extract_bl(values, bl_column=columns.get("bl", 2))
             if bl_no is not None:
                 records.extend(_finalize_group(group, source_file, sheet, settings, issues, counters, source_fragments))
                 group = _new_group(bl_no, source_row)
@@ -610,12 +796,12 @@ def parse_manifest(path, *, settings=None, progress=None):
             for field in ("description", "marks"):
                 col = columns.get(field)
                 if col is not None and col < len(values):
-                    if bl_no is not None and col == 2 and text_value(values[col]) == bl_no:
+                    if bl_no is not None and col in bl_columns and (text_value(values[col]) == bl_no or _BL_MARKER.match(text_value(values[col]))):
                         continue  # Legacy three-column sheets place the B/L in this cell.
                     group[field].extend(_entries(values[col], source_row, col))
             # Preserve unexpected container-looking cells outside the known columns.
             for col, value in enumerate(values):
-                if col not in {columns.get("description"), columns.get("marks")} and not (bl_no is not None and col in {0, 2}):
+                if col not in {columns.get("description"), columns.get("marks")} and col not in bl_columns:
                     if split_container_segments(text_value(value)):
                         group["other"].extend(_entries(value, source_row, col))
             # Unmarked party continuation ends once container data starts. An

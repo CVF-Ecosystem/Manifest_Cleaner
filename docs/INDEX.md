@@ -1,4 +1,4 @@
-# Project Documentation Index
+﻿# Project Documentation Index
 
 Machine-readable source: `docs/catalog/ARTIFACT_REGISTRY.json`
 
@@ -15,6 +15,7 @@ Machine-readable source: `docs/catalog/ARTIFACT_REGISTRY.json`
 - Closed schema reference for the Module Registry.: `docs/catalog/schemas/MODULE_REGISTRY.schema.json`
 - Standard-library catalog validation and rendering functions.: `scripts/lib/downstream_catalog/CvfDownstreamCatalogLib.ps1`
 - Executable catalog manager (--check / --write).: `scripts/manage_cvf_downstream_catalog.ps1`
+- Three-carrier parser audit with synthetic reproductions and export outcomes.: `docs/reviews/CARRIER_PARSER_AUDIT_2026-11-29.md`
 - Machine implementation-truth surface.: `IMPLEMENTATION_STATUS.json`
 - Observed compatibility for paired legacy manifests and the VINAFCO replay.: `docs/reviews/LEGACY_COMPAT_REVIEW.md`
 - Observed results and remaining work for Manifest Cleaner 1.2.0.: `docs/reviews/ROADMAP_1_2_REVIEW.md`
@@ -22,6 +23,7 @@ Machine-readable source: `docs/catalog/ARTIFACT_REGISTRY.json`
 - TOS export form and Đổi B/L tab (MC3) worker evidence.: `docs/reviews/MC3_TOS_EXPORT_REVIEW.md`
 - Export written as the Port TOS import template table (MC64), independent review.: `docs/reviews/MC64_TOS_TEMPLATE_REVIEW.md`
 - Manifest Cleaner 1.2.7 desktop implementation worker evidence.: `docs/reviews/ui-1.2.7/README.md`
+- Independent review of SOC recognition from a VIMC B/L summary.: `docs/reviews/MC2_VIMC_SOC_REVIEW.md`
 - Generated documentation index.: `docs/INDEX.md`
 - Generated human module catalog.: `docs/catalog/MODULE_CATALOG.md`
 
