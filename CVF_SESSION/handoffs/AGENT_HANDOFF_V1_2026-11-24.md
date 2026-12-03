@@ -491,3 +491,14 @@ Ngày 26-11-2026, operator yêu cầu commit, push và dựng EXE. Mô hình đ�
 - Chưa kiểm: xuất Excel và import file có giá trị cố định vào TOS. Chưa kiểm trên máy Cảng. Excel thật chưa được mở trong môi trường này.
 
 Còn mở: operator import thử `Manifest/Test/FF2643S_APP_TEMPLATE_DOI_BL_v2.xlsx` vào TOS. Reviewer độc lập cho MC3 và MC64 chưa có.
+
+## 2026-12-03 — NSG2640S, bounded MC51/MC54 application
+
+CVF Agent Declaration. Manifest_Cleaner, Core ../.Controlled-Vibe-Framework-CVF at 5e31218cb0942839d075a324f8696e84b004d7ee, project REVIEW, R2, live governance evidence required YES, ORCHESTRATOR. Active handoff is this file. The standing MC61–MC64 review and port checkpoint remain open. BOOTSTRAP_MIGRATION_PENDING. Operator approved project-only repin with independent review; evidence: docs/reviews/activation-repin/assessment.json.
+
+INTAKE/DESIGN/SPEC: operator confirms that the empty reefers with 40RE in detail, 40RF in MARKS and a matching count by size in the bill total are 40RF. Keep literal source and warning; do not loosen unrelated type conflicts. Preserve a slash-delimited MARKS seal verbatim, including leading zeros. Group truly missing declarations for review; only source-backed F/E or weight may be exported. Reconcile trailing operator totals, and compare the actual packaged output. Acceptance is a 154-row local source replay with targeted regressions, review save/reopen, export and independent review. Do not send operational data externally.
+WORK_ORDER: same local VIMC compatibility and EXE paths under WO_MC_LEGACY_COMPAT MC51/MC54. Pre-dispatch checked after repin. Bounded BUILD: Sol implementation worker (reefer/ownership), Terra implementation worker (MARKS/seal/required-field validation), Sol independent reviewer. Orchestrator integrates and verifies. No deployment or remote push.
+
+Operator clarification during BUILD (2026-12-03): export the recognized VIMC MARKS-only triple as declared, leave absent F/E, weight, goods and cargo classification blank, and warn to recheck with the carrier where operationally significant. This updates the acceptance contract for this specific source layout; it does not assert SGPTOS acceptance of blank fields. See ADAPTER_CONTRACT.md.
+
+REVIEW: independent Sol reviewed the parser and exported rows; reviewer-local correction covers conflicting MARKS sizes. 361 tests passed. Source, packaged GUI handlers and local export agree on 154 rows, zero errors, three warnings. Previous 41-error screenshot build unknown. CLOSER and COMMIT_STEWARD: bounded local 1.2.8 delivery under MC51/MC54, evidence in docs/reviews/LEGACY_COMPAT_REVIEW.md, operator files and EXE local only. The existing MC3/MC64 roadmap checkpoint remains open.

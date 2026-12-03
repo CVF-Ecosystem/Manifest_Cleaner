@@ -156,11 +156,30 @@ def split_detail_segments(text, *, marked_containers=()):
 
 def parse_marks_container(line):
     output = []
-    for container, segment in split_container_segments(line):
+    source = line or ""
+    matches = _container_matches(source)
+    retained = []
+    for candidate in matches:
+        if retained:
+            between = source[retained[-1].end():candidate.start()]
+            after = source[candidate.end():]
+            size_seal = re.fullmatch(r"/([^/\s;|]+)/", between)
+            if (size_seal and size_seal.group(1).upper() in _KNOWN_TYPES
+                    and (not after or after[0].isspace() or after[0] in ";|")):
+                continue
+        retained.append(candidate)
+    for container, segment in _segments(source, retained):
         tail = segment[len(container):].strip(" /;|\t")
         tokens = re.split(r"[\s/]+", tail)
         size = next((token.upper().strip(" ,;:") for token in tokens if is_size_token(token)), None)
-        output.append({"container_no": container, "size_type": size, "raw": segment})
+        # Only a complete, slash-delimited triple identifies a seal. Do not
+        # infer one from prose, extra slash fields, or an unknown size.
+        triple = re.fullmatch(r"[A-Z]{4}\d{7}/([^/\s;|]+)/([^/\s;|]+)", segment, re.I)
+        seal = None
+        if triple and triple.group(1).upper() in _KNOWN_TYPES:
+            size = triple.group(1).upper()
+            seal = triple.group(2)
+        output.append({"container_no": container, "size_type": size, "seal_no": seal, "raw": segment})
     return output
 
 

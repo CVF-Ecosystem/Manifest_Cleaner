@@ -135,6 +135,15 @@ class Export110Tests(unittest.TestCase):
         finally:
             book.close()
 
+    def test_vimc_numeric_seals_keep_leading_zeros_without_length_warning(self):
+        session = self.session("VIMC")
+        for seal in ("00335", "000335"):
+            with self.subTest(seal=seal):
+                session.update_record(session.records[0]["record_id"], {"Seal_No": seal}, "Đối chiếu seal")
+                columns, rows, _ = exporter.preview_port_rows(session)
+                self.assertEqual(rows[0][columns.index("Số niêm chì")], seal)
+                self.assertNotIn(exporter.SEAL_REFERENCE_NOTE, rows[0][columns.index("Ghi chú")])
+
     def test_vosco_excel_keeps_numeric_weight_and_uses_general_display(self):
         session = self.session("VOSCO")
         record, = session.records

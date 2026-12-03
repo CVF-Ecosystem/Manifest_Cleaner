@@ -1,0 +1,40 @@
+{
+  "identity": {
+    "projectRootSha256": "60763948643abd11885cadfe33bccdc3e76a83379337bacf86f464d41abf1941",
+    "manifestSha256": "6171809781551561db72822ea00beafc206959382cc3a558e8e87c552b46590f",
+    "policySha256": "3c85076e217be9647ad721c37ce98f7ae9d4d17c8d23ed7ee3a71cc8717f9054",
+    "lockSha256": "113d319324457d19d6e494ec7b2bdcf103447029daf8ce7c7a393ab108fdbb7e",
+    "coreCommit": "5e31218cb0942839d075a324f8696e84b004d7ee",
+    "profileId": "cvf.downstreamGateProfile@1.4.0",
+    "profileSha256": "cef123ab02f3c4610e14c8b610ef9f2c00d8312d28ff8b72bd3968cb70d09998",
+    "deliveryFingerprint": "75076f8f12fe6840c8aa104c6b61a2a849510dbee00639b2bd182659ef9f5146",
+    "sourceRoute": "PINNED_CORE"
+  },
+  "sourcePolicy": "CORE_ONLY",
+  "delivery": {
+    "mode": "CORE_ONLY",
+    "pack": null
+  },
+  "expectedControls": {
+    "CVF-DG-INST-01": "cvf_dg_install",
+    "CVF-DG-CONT-01": "cvf_dg_continuity",
+    "CVF-DG-RANGE-01": "cvf_dg_common",
+    "CVF-DG-APPL-01": "cvf_dg_applicability",
+    "CVF-DG-ROUTE-01": "cvf_dg_routing",
+    "CVF-DG-COV-01": "cvf_milestone_coverage"
+  },
+  "supplementalRequirement": {
+    "id": "SUPPLEMENTAL_ASSESSMENT",
+    "mode": "NOT_INSPECTED",
+    "sourceSha256": null
+  },
+  "note": "Pinned declarations and verified bytes only; Local reviews authority and invocation truth.",
+  "status": "REVIEW_REQUIRED",
+  "findings": [
+    {
+      "code": "ACT_IDENTITY_STALE",
+      "locator": ".cvf/workspace-activation.json",
+      "message": "project, policy, source or installed bundle binding differs"
+    }
+  ]
+}

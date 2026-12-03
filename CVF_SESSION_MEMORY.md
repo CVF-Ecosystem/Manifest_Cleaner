@@ -49,3 +49,5 @@ Initial active handoff: `CVF_SESSION/handoffs/AGENT_HANDOFF_V1_2026-11-24.md`
 Đọc [hồ sơ học Tkinter](docs/reviews/learnings/TKINTER_DESKTOP_UI_GUIDANCE.md) trước công việc desktop UI tiếp theo.
 
 Provider-local files may assist execution but are not project source authority.
+
+2026-12-03: local 1.2.8 VIMC delivery and independent review are recorded in docs/reviews/LEGACY_COMPAT_REVIEW.md. Project-only Core repin review: docs/reviews/activation-repin/assessment.json. Existing MC64 Port import checkpoint remains open.

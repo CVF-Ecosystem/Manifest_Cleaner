@@ -117,8 +117,9 @@ def _port_rows(session: ManifestSession, *, allow_errors: bool = False,
         seal = seal_text(record.get("Seal_No"))
         seal_reference = seal.strip()
         verified = record.get("_current_verified_fields", record.get("_verified_fields", ()))
-        if (profile.seal_reference_lengths and seal_reference and "Seal_No" not in verified
-                and (len(seal_reference) not in profile.seal_reference_lengths
+        lengths = profile.seal_reference_lengths
+        if (seal_reference and "Seal_No" not in verified
+                and ((lengths and len(seal_reference) not in lengths)
                      or not (seal_reference.isascii() and seal_reference.isdigit()))):
             identifier_fields.add("Seal_No")
             if SEAL_REFERENCE_NOTE not in remarks:

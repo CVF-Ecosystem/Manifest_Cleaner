@@ -95,7 +95,7 @@ CARRIER_PROFILES = {
         extra_settings=MAPPING_SETTINGS,
         export=PortExportProfile(
             group_quantity_by_master_bl=True, weight_digits=2, weight_format="0.00",
-            empty_description="EMPTY", seal_reference_lengths=(6, 7),
+            empty_description="EMPTY",
         ),
     ),
     "VINAFCO": CarrierProfile(

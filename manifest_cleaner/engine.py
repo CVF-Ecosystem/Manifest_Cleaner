@@ -295,7 +295,10 @@ class ManifestSession:
                 output.append(issue(code, message, severity=severity, record_id=rid, field=field_name,
                                     source_sheet=record.get("source_sheet"), source_row=record.get("source_row")))
             required = ("BL_No", "Container_No", "Cleaned_Consignee_Name_For_Output", "Size_Type", "VTOS_Size", "Operator", "FE_Status", "Cargo_Type")
+            marks_identified = self.carrier == "VIMC" and getattr(adapter, "is_marks_only_triple", lambda r: False)(record)
             for name in required:
+                if marks_identified and name in {"FE_Status", "Cargo_Type"}:
+                    continue
                 if not _present(record.get(name)) or str(record.get(name)).upper() in {"UNKNOWN", "N/A", "NONE"}:
                     add("MISSING_" + name.upper(), "Thiếu " + FIELD_LABELS.get(name, name) + ".", field_name=name)
             container = text_value(record.get("Container_No")).upper()
@@ -319,6 +322,13 @@ class ManifestSession:
             if fe and fe not in {"F", "E"}:
                 add("INVALID_FE", "F/E phải là F hoặc E trước khi xuất file import.", field_name="FE_Status")
             weight = record.get("Weight_Value")
+            if marks_identified and not fe:
+                missing = ["F/E"]
+                if weight is None or text_value(weight) == "":
+                    missing.append("trọng lượng")
+                if not _present(record.get("Description")):
+                    missing.append("mô tả hàng")
+                add("VIMC_MARKS_REQUIRED", "Chưa có " + ", ".join(missing) + "; giữ trống, đối chiếu hãng tàu khi cần.", "warning", "FE_Status")
             if weight is None or text_value(weight) == "":
                 if fe == "F":
                     add("MISSING_WEIGHT", "Container F chưa có trọng lượng hợp lệ.", field_name="Weight_Value")

@@ -148,7 +148,7 @@ def _source_field(record, field):
             evidence.append(f"Dòng: {raw['row_status']}")
         return " | ".join(evidence) or text_value(raw.get("comm") or raw.get("matched_description") or raw.get("description")) or "Xem mô tả và quy tắc suy luận"
     if field == "Operator":
-        owner_total = raw.get("ownership_total") or raw.get("empty_total_evidence") or {}
+        owner_total = raw.get("ownership_conflict") or raw.get("ownership_total") or raw.get("empty_total_evidence") or {}
         if owner_total.get("text"):
             return f"Dòng {owner_total.get('source_row', '')} · {owner_total['text']}"
         return "SOC" if raw.get("is_soc") is True else "Xem dấu SOC/COC trong nguồn"

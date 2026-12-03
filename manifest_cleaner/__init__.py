@@ -1,3 +1,3 @@
 """Local single-manifest cleaner, preserving existing carrier export contracts."""
 
-__version__ = "1.2.7"
+__version__ = "1.2.8"

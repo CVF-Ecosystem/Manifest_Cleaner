@@ -1,0 +1,55 @@
+Manifest_Cleaner project-root session, 2026-12-03
+Before the receipt refresh, each of the same three trusted commands passed six checks.
+The sole finding was ACT_IDENTITY_STALE, observed separately by the independent reviewer.
+Post-refresh commands and output follow.
+
+> python -X utf8 -B ../.Controlled-Vibe-Framework-CVF/scripts/lib/downstream_governance/cvf_downstream_gate_runner.py run --trusted --phase pre-dispatch --project-root . --packet docs/work_orders/WO_MC_ROADMAP.md --receipt-dir .cvf/runtime/core-repin-20261203/admitted/ROADMAP
+[PASS] CVF-DG-INST-01 PASS
+[PASS] CVF-DG-CONT-01 PASS
+[PASS] CVF-DG-RANGE-01 PASS
+       note: WORKTREE_SCOPE mode=WORKTREE_SCOPE base=None head=299ead3729a6eaa68041ee73c96c253b4077070b candidates=9 deleted=0
+[PASS] CVF-DG-APPL-01 PASS
+       note: checked: docs/work_orders/WO_MC_ROADMAP.md
+[PASS] CVF-DG-ROUTE-01 PASS
+       note: checked: docs/work_orders/WO_MC_ROADMAP.md
+[PASS] CVF-DG-COV-01 PASS
+       note: checked: docs/work_orders/WO_MC_ROADMAP.md, docs/work_orders/WO_MC_TOS_EXPORT.md
+       note: mechanical joins only; Local owns semantic acceptance
+[PASS] CVF-DG-ACT-01 PASS
+       note: Mechanical evidence bindings; Local reviews semantic authority and invocation truth.
+RESULT: PASS phase=pre-dispatch mandatoryControls=7 failed=0
+Exit code 0
+
+> python -X utf8 -B ../.Controlled-Vibe-Framework-CVF/scripts/lib/downstream_governance/cvf_downstream_gate_runner.py run --trusted --phase pre-dispatch --project-root . --packet docs/work_orders/WO_MC_LEGACY_COMPAT.md --receipt-dir .cvf/runtime/core-repin-20261203/admitted/LEGACY_COMPAT
+[PASS] CVF-DG-INST-01 PASS
+[PASS] CVF-DG-CONT-01 PASS
+[PASS] CVF-DG-RANGE-01 PASS
+       note: WORKTREE_SCOPE mode=WORKTREE_SCOPE base=None head=299ead3729a6eaa68041ee73c96c253b4077070b candidates=9 deleted=0
+[PASS] CVF-DG-APPL-01 PASS
+       note: checked: docs/work_orders/WO_MC_LEGACY_COMPAT.md
+[PASS] CVF-DG-ROUTE-01 PASS
+       note: checked: docs/work_orders/WO_MC_LEGACY_COMPAT.md
+[PASS] CVF-DG-COV-01 PASS
+       note: checked: docs/work_orders/WO_MC_LEGACY_COMPAT.md, docs/work_orders/WO_MC_ROADMAP.md, docs/work_orders/WO_MC_TOS_EXPORT.md
+       note: mechanical joins only; Local owns semantic acceptance
+[PASS] CVF-DG-ACT-01 PASS
+       note: Mechanical evidence bindings; Local reviews semantic authority and invocation truth.
+RESULT: PASS phase=pre-dispatch mandatoryControls=7 failed=0
+Exit code 0
+
+> python -X utf8 -B ../.Controlled-Vibe-Framework-CVF/scripts/lib/downstream_governance/cvf_downstream_gate_runner.py run --trusted --phase pre-dispatch --project-root . --packet docs/work_orders/WO_MC_TOS_EXPORT.md --receipt-dir .cvf/runtime/core-repin-20261203/admitted/TOS_EXPORT
+[PASS] CVF-DG-INST-01 PASS
+[PASS] CVF-DG-CONT-01 PASS
+[PASS] CVF-DG-RANGE-01 PASS
+       note: WORKTREE_SCOPE mode=WORKTREE_SCOPE base=None head=299ead3729a6eaa68041ee73c96c253b4077070b candidates=9 deleted=0
+[PASS] CVF-DG-APPL-01 PASS
+       note: checked: docs/work_orders/WO_MC_TOS_EXPORT.md
+[PASS] CVF-DG-ROUTE-01 PASS
+       note: checked: docs/work_orders/WO_MC_TOS_EXPORT.md
+[PASS] CVF-DG-COV-01 PASS
+       note: checked: docs/work_orders/WO_MC_ROADMAP.md, docs/work_orders/WO_MC_TOS_EXPORT.md
+       note: mechanical joins only; Local owns semantic acceptance
+[PASS] CVF-DG-ACT-01 PASS
+       note: Mechanical evidence bindings; Local reviews semantic authority and invocation truth.
+RESULT: PASS phase=pre-dispatch mandatoryControls=7 failed=0
+Exit code 0

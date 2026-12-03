@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-03",
+  "project": "Manifest_Cleaner",
+  "decision": "ACCEPTED",
+  "reviewer": "Sol (independent reviewer)",
+  "authority": "Operator authorization of 2026-12-03 for the Manifest_Cleaner-only Core repin and independent activation review",
+  "scope": "Activation identity refresh for the three previously assessed action bindings.",
+  "previousReceipt": {
+    "gitCommit": "299ead3729a6eaa68041ee73c96c253b4077070b",
+    "path": ".cvf/workspace-activation.json",
+    "sha256": "e559f751f64e83554012f2608b412ac3be88e217d7fc532eee662ac250b465b8"
+  },
+  "reviewedReceipt": {
+    "path": ".cvf/workspace-activation.json",
+    "sha256": "3368bc7239e13aafc699a50c79713a3eb93bb544d4a3c48def9632d6d799d095"
+  },
+  "newIdentity": {
+    "projectRootSha256": "60763948643abd11885cadfe33bccdc3e76a83379337bacf86f464d41abf1941",
+    "manifestSha256": "6171809781551561db72822ea00beafc206959382cc3a558e8e87c552b46590f",
+    "policySha256": "3c85076e217be9647ad721c37ce98f7ae9d4d17c8d23ed7ee3a71cc8717f9054",
+    "lockSha256": "113d319324457d19d6e494ec7b2bdcf103447029daf8ce7c7a393ab108fdbb7e",
+    "coreCommit": "5e31218cb0942839d075a324f8696e84b004d7ee",
+    "profileId": "cvf.downstreamGateProfile@1.4.0",
+    "profileSha256": "cef123ab02f3c4610e14c8b610ef9f2c00d8312d28ff8b72bd3968cb70d09998",
+    "deliveryFingerprint": "75076f8f12fe6840c8aa104c6b61a2a849510dbee00639b2bd182659ef9f5146",
+    "sourceRoute": "PINNED_CORE"
+  },
+  "activationCandidate": {
+    "path": "docs/reviews/activation-repin/activation-candidate.json",
+    "sha256": "8023c23a3a36c15d46937671cf201cd1145188ca7b2495350564f80976d41b47"
+  },
+  "trustedDiagnostics": [
+    {
+      "action": {
+        "packet": "docs/work_orders/WO_MC_ROADMAP.md",
+        "sha256": "bf4443d7872942d0980b3d0f61710289c0bc4aecab439d280ce7417da91bc677",
+        "criteria": [
+          "M11",
+          "M12",
+          "M21",
+          "M22",
+          "M31",
+          "M32",
+          "M41"
+        ]
+      },
+      "path": "docs/reviews/activation-repin/pre-dispatch-roadmap.json",
+      "sha256": "4f1edf8dbc60fc0234ec49a321d560984d8526ad3e04b1e448e57bb1464f1c96"
+    },
+    {
+      "action": {
+        "packet": "docs/work_orders/WO_MC_LEGACY_COMPAT.md",
+        "sha256": "09e61bc7964253dfbb65a97864a5cbd3c5fe8b5a398d920ae18e02a159849b59",
+        "criteria": [
+          "MC51",
+          "MC52",
+          "MC53",
+          "MC54"
+        ]
+      },
+      "path": "docs/reviews/activation-repin/pre-dispatch-legacy-compat.json",
+      "sha256": "4f1edf8dbc60fc0234ec49a321d560984d8526ad3e04b1e448e57bb1464f1c96"
+    },
+    {
+      "action": {
+        "packet": "docs/work_orders/WO_MC_TOS_EXPORT.md",
+        "sha256": "38b99bcefb945248ccbd8442a152bf3a11a55b16eda6e92b062a2fcef783881f",
+        "criteria": [
+          "MC61",
+          "MC62",
+          "MC63"
+        ]
+      },
+      "path": "docs/reviews/activation-repin/pre-dispatch-tos-export.json",
+      "sha256": "4f1edf8dbc60fc0234ec49a321d560984d8526ad3e04b1e448e57bb1464f1c96"
+    }
+  ],
+  "evidenceReuse": "The independent reviewer approved reuse of the prior per-action invocation and supplemental-independence review records. The exact work-order bytes, installed gates, profile and bundle IDs, policy and CI bytes were unchanged. Each new trusted pre-dispatch diagnostic passed six controls and reported the still-pending identity refresh as the sole activation finding.",
+  "supplementalDisposition": {
+    "mode": "NOT_INSPECTED",
+    "disposition": "HELD"
+  },
+  "admittedReplayTranscript": {
+    "path": "docs/reviews/activation-repin/admitted-trusted-replays.txt",
+    "sha256": "45b0dd80a04a6dc4db5b7c94f7717ffd6f46274c4d3e201578500fbbc5be7498"
+  }
+}

@@ -22,14 +22,14 @@ SOURCE_COMMIT = "03e0d34e3fe4a27d8d2ce0d54d96ea9275370436"
 PROFILE_VERSION = "vimc-1.3.3"
 _BL_MARKER = re.compile(r"\bB\s*/?\s*L\s*NO\.?\s*:", re.I)
 _PARTY_MARKER = re.compile(r"^\s*([123])\s*[).]\s*(.*)$")
-_TRAILING_OWNER_TOTAL = re.compile(
-    r"TOTAL\s*:\s*(\d{1,6})\s*[X×]\s*((?:20|40|45)'?[A-Z]{2,4})\s+(SOC|COC)\s+(LADEN|EMPTY)"
+_TOTAL_HEAD = re.compile(r"^TOTAL\s*[:;]\s*(?=\d{1,6}\s*[X×]|$)")
+_TOTAL_ITEM = r"(\d{1,6})\s*[X×]\s*((?:20|40|45)'?[A-Z0-9]{2,4})"
+_BILL_TOTAL = re.compile(
+    rf"TOTAL\s*[:;]\s*(?P<sizes>{_TOTAL_ITEM}(?:\s*[,;+&]\s*{_TOTAL_ITEM})*)"
+    r"(?:\s*[,;]\s*|\s+)(?P<owners>(?:SOC|COC)(?:(?:\s*[/,&+]\s*|\s+)(?:SOC|COC))*)"
+    r"(?:\s+(?:RF\s+)?(?P<status>EMPTY|LADEN))?\s*[.;]?"
 )
-_EMPTY_TOTAL_ITEM = r"(\d{1,6})\s*[X×]\s*((?:20|40|45)'?[A-Z0-9]{2,4})"
-_EMPTY_MARKS_TOTAL = re.compile(
-    rf"TOTAL\s*:\s*(?P<sizes>{_EMPTY_TOTAL_ITEM}(?:\s*[,;+&]\s*{_EMPTY_TOTAL_ITEM})*)"
-    r"\s*,?\s*(?P<owner>SOC|COC)\s+(?:RF\s+)?EMPTY"
-)
+_TOTAL_CONTINUATION = re.compile(rf"\s*(?:[,;+&]\s*)?(?:{_TOTAL_ITEM}|SOC\b|COC\b)")
 _COMPACT_IDENTIFIER = re.compile(r"[A-Z]{4}\d{4,6}")
 _COMPACT_MARK = re.compile(r"(?P<identifier>[A-Z]{4}[0-9]{4,6})[ \t]*/[ \t]*(?P<size>[A-Z0-9']{2,5})")
 _WEIGHTED_LAYOUTS = {"weight_first_tons", "description_first_kg"}
@@ -74,6 +74,15 @@ def _clean_party_name(value):
     return text.rstrip(";,/\\- ")
 
 
+def is_marks_only_triple(record):
+    raw = record.get("raw") or {}
+    if raw.get("layout") != "marks_identified" or not isinstance(raw.get("source_column"), int):
+        return False
+    marks = parse_marks_container(text_value(raw.get("source_cell")))
+    return any(mark.get("seal_no") is not None and mark["container_no"] == raw.get("container_no")
+               and mark["size_type"] == raw.get("size_type") and mark["seal_no"] == raw.get("seal") for mark in marks)
+
+
 def refresh_derived_fields(record, settings=None):
     """Refresh export mappings after an edit without changing source meaning.
 
@@ -92,7 +101,9 @@ def refresh_derived_fields(record, settings=None):
     result["Physical_ISO_Size"] = physical_iso
     result["VTOS_Size"] = port_map.get(source_size, port_map.get(lookup_size, source_size))
     base_cargo = cargo_map.get(lookup_size) or cargo_map.get(cargo_lookup) or cargo_map.get(physical_iso)
-    if not source_size:
+    if is_marks_only_triple(result) and not text_value(result.get("Description")):
+        result["Cargo_Type"] = ""
+    elif not source_size:
         result["Cargo_Type"] = "UNKNOWN"
     else:
         base_cargo = base_cargo or "GENERAL"
@@ -211,10 +222,68 @@ def _add_issue(issues, code, message, *, record=None, severity="warning", field=
                         source_sheet=record.get("source_sheet") if record else sheet))
 
 
-def _source_status_markers(group):
+def _bill_total(group):
+    """Read one bill count, keeping summary lines out of forward-only headings."""
+    entries = group["description"]
+    total_positions = set()
+    totals = []
+    for index, entry in enumerate(entries):
+        if index in total_positions:
+            continue
+        text = normalize_text(entry["text"])
+        if not _TOTAL_HEAD.match(text):
+            continue
+        parts = [entry]
+        total_positions.add(index)
+        match = _BILL_TOTAL.fullmatch(text)
+        for continuation in entries[index + 1:]:
+            if match:
+                break
+            more = normalize_text(continuation["text"])
+            if not _TOTAL_CONTINUATION.match(more):
+                break
+            parts.append(continuation)
+            text = f"{text} {more}"
+            match = _BILL_TOTAL.fullmatch(text)
+        if not match:
+            totals.append(None)
+            continue
+        sizes = Counter()
+        items = re.findall(_TOTAL_ITEM, match["sizes"])
+        total_positions.update(range(index + 1, index + len(parts)))
+        if any(int(quantity) == 0 for quantity, _ in items):
+            totals.append(None)
+            continue
+        for quantity, size in items:
+            sizes[size.replace("'", "")] += int(quantity)
+        owners = sorted(set(re.findall(r"\b(?:SOC|COC)\b", match["owners"])))
+        evidence = {"text": "\n".join(part["text"] for part in parts),
+                    "source_row": entry["row"], "source_column": entry["col"] + 1,
+                    "source_line": entry["line"], "owner": owners[0] if len(owners) == 1 else None,
+                    "declared_sizes": dict(sizes)}
+        if len(parts) > 1:
+            evidence["source_spans"] = [{"source_row": part["row"], "source_column": part["col"] + 1,
+                                         "source_line": part["line"], "text": part["text"]} for part in parts]
+        totals.append({"evidence": evidence, "owners": owners, "status": match["status"]})
+    if len(totals) == 1:
+        return totals[0], total_positions
+    parsed = [total for total in totals if total]
+    owners = sorted({owner for total in parsed for owner in total["owners"]})
+    if len(owners) > 1 and len(parsed) == len(totals):
+        first = parsed[0]
+        if all(total["status"] == first["status"] and _declared_counts(total) == _declared_counts(first)
+               for total in parsed[1:]):
+            evidence = {**first["evidence"], "owner": None,
+                        "text": "\n".join(total["evidence"]["text"] for total in parsed),
+                        "conflicting_totals": [total["evidence"] for total in parsed]}
+            return {**first, "evidence": evidence, "owners": owners, "ambiguous": True}, total_positions
+    return None, total_positions
+
+
+def _source_status_markers(group, total_positions):
     markers = []
-    for entry in group["description"]:
-        if split_container_segments(entry["text"]) or _TRAILING_OWNER_TOTAL.fullmatch(normalize_text(entry["text"])):
+    for index, entry in enumerate(group["description"]):
+        if index in total_positions or split_container_segments(entry["text"]):
             continue
         status, owner = _status(entry["text"]), _owner(entry["text"])
         if status or owner:
@@ -239,17 +308,23 @@ def _context(entry, markers, *, marks=False):
     return status, owner
 
 
-def _empty_marks_total(group, marks_by_entry, markers, settings):
+def _count_size(size):
+    size = size.replace("'", "")
+    return f"{size[:2]}GP" if size in {"20DC", "40DC"} else size
+
+
+def _declared_counts(total):
+    counts = Counter()
+    for size, quantity in total["evidence"]["declared_sizes"].items():
+        counts[_count_size(size)] += quantity
+    return counts
+
+
+def _empty_marks_total(group, total, marks_by_entry, markers, settings):
     """Use a B/L-wide EMPTY total only when the entire MARKS list verifies it."""
-    if not group["BL_No"]:
+    if not group["BL_No"] or not total or total["status"] != "EMPTY" or not total["evidence"]["owner"]:
         return None
-    totals = [(entry, _EMPTY_MARKS_TOTAL.fullmatch(normalize_text(entry["text"])))
-              for entry in group["description"]]
-    totals = [(entry, match) for entry, match in totals if match]
-    if len(totals) != 1:
-        return None
-    entry, match = totals[0]
-    owner = match["owner"]
+    owner = total["evidence"]["owner"]
     if any(marker["status"] == "F" or marker["owner"] not in (None, owner) for marker in markers):
         return None
     marks = [mark for _, found in marks_by_entry for mark in found]
@@ -257,14 +332,10 @@ def _empty_marks_total(group, marks_by_entry, markers, settings):
             or any(not is_valid_container(mark["container_no"]) or not is_supported_size_type(mark["size_type"], settings)
                    for mark in marks)):
         return None
-    declared = Counter()
-    for quantity, size in re.findall(_EMPTY_TOTAL_ITEM, match["sizes"]):
-        declared[size.replace("'", "")] += int(quantity)
-    actual = Counter(mark["size_type"].replace("'", "") for mark in marks)
-    if dict(declared) != dict(actual):
+    actual = Counter(_count_size(mark["size_type"]) for mark in marks)
+    if dict(_declared_counts(total)) != dict(actual):
         return None
-    return {"text": entry["text"], "source_row": entry["row"], "source_column": entry["col"] + 1,
-            "source_line": entry["line"], "owner": owner, "declared_sizes": dict(declared)}
+    return total["evidence"]
 
 
 def _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner, settings):
@@ -296,7 +367,7 @@ def _base_record(group, entry, segment_index, source_file, sheet, parsed, status
         "Weight_Kind": settings["weight_kind"], "Description": description,
         "Cargo_Type": "", "Shipper": shipper, "Consignee": consignee, "Notify": notify,
         "Cleaned_Consignee_Name_For_Output": _clean_party_name(consignee),
-        "Confidence": 100 if parsed.get("layout") in {"weight_first_tons", "description_first_kg", "marks_empty", "explicit_empty_detail"} else 0,
+        "Confidence": 100 if parsed.get("layout") in {"weight_first_tons", "description_first_kg", "marks_empty", "explicit_empty_detail"} or (parsed.get("layout") == "marks_identified" and status == "E") else 0,
         "Warning": "", "source_file": source_file, "source_sheet": sheet, "source_row": entry["row"],
         "raw": {"text": parsed.get("raw_line", entry["text"]), "source_cell": entry["text"],
                 "source_column": entry["col"] + 1, "source_line": entry["line"],
@@ -352,34 +423,48 @@ def is_corroborated_compact_identifier(record):
     return False
 
 
-def _apply_trailing_owner_total(group, records):
-    if not records or not group["BL_No"]:
+def _matches_trailing_total(total, records, *, empty_reefer_ids=()):
+    if (not total or not records or not records[0]["BL_No"]
+            or len(records) != len({record["Container_No"] for record in records})):
+        return False
+    evidence = total["evidence"]
+    position = (evidence["source_row"], evidence["source_line"])
+    expected_fe = {"EMPTY": "E", "LADEN": "F"}.get(total["status"])
+    if any(not is_valid_container(record["Container_No"])
+           or record["raw"].get("detail_source") != "description"
+           or record["raw"]["layout"] not in _WEIGHTED_LAYOUTS
+           or (record["source_row"], record["raw"]["source_line"]) >= position
+           or (expected_fe is not None and record["FE_Status"] != expected_fe)
+           for record in records):
+        return False
+    counted = Counter(_count_size("40RF" if record["record_id"] in empty_reefer_ids else record["Size_Type"])
+                      for record in records)
+    return dict(counted) == dict(_declared_counts(total))
+
+
+def _apply_trailing_owner_total(total, records, issues):
+    if not _matches_trailing_total(total, records):
         return
-    totals = []
-    for entry in group["description"]:
-        match = _TRAILING_OWNER_TOTAL.fullmatch(normalize_text(entry["text"]))
-        if match:
-            totals.append((entry, int(match[1]), match[2].replace("'", ""), match[3], match[4]))
-    if len(totals) != 1:
+    evidence = total["evidence"]
+    owner = evidence["owner"]
+    conflicts = {record["record_id"] for record in records
+                 if record["raw"]["ownership"] not in (None, owner)
+                 or len(set(re.findall(r"\b(?:SOC|COC)\b", record["Description"]))) > 1}
+    if not owner or conflicts:
+        for record in records:
+            if not owner or record["record_id"] in conflicts or record["raw"]["ownership"] is None:
+                record["raw"]["ownership_conflict"] = {**evidence, "owners": total["owners"]}
+                _add_issue(issues, "VIMC_OWNERSHIP_CONFLICT",
+                           "Dấu SOC/COC trên dòng hoặc tiêu đề khác tổng vận đơn, hoặc tổng ghi cả hai mã. "
+                           "Cần xác nhận hãng khai thác từ nguồn.",
+                           record=record, severity="error", field="Operator")
         return
-    entry, quantity, size, owner, status = totals[0]
-    expected_fe = "E" if status == "EMPTY" else "F"
-    if (quantity != len(records) or quantity != len({record["Container_No"] for record in records})
-            or any(record["Size_Type"].replace("'", "") != size
-                   or record["raw"].get("detail_source") != "description"
-                   or record["raw"]["layout"] not in _WEIGHTED_LAYOUTS
-                   or (record["source_row"], record["raw"]["source_line"]) >= (entry["row"], entry["line"])
-                   or record["FE_Status"] != expected_fe
-                   or record["raw"]["ownership"] not in (None, owner)
-                   or len(set(re.findall(r"\b(?:SOC|COC)\b", record["Description"]))) > 1
-                   for record in records)):
-        return
+    declared = evidence["declared_sizes"]
+    size = next(iter(declared)) if len(declared) == 1 else None
     for record in records:
         if record["raw"]["ownership"] is None:
             record["Operator"] = CARRIER_PROFILES["VIMC"].operator(owner == "SOC")
-            record["raw"]["ownership_total"] = {"text": entry["text"], "source_row": entry["row"],
-                "source_column": entry["col"] + 1, "source_line": entry["line"], "owner": owner,
-                "quantity": quantity, "size_type": size}
+            record["raw"]["ownership_total"] = {**evidence, "quantity": sum(declared.values()), "size_type": size}
             record["rules"].append("vimc_ownership_from_corroborated_bl_total")
 
 
@@ -392,8 +477,6 @@ def _validate_record(record, parsed, issues):
         _add_issue(issues, "VIMC_CONTAINER_FORMAT", "Số container không khớp cấu trúc nguồn đã hỗ trợ; hãy đối chiếu bản gốc.", record=record, severity="error", field="Container_No")
     if not record["Size_Type"]:
         _add_issue(issues, "VIMC_SIZE_MISSING", "Chưa đọc được kích cỡ container.", record=record, severity="error", field="Size_Type")
-    elif not record.get("Physical_ISO_Size"):
-        _add_issue(issues, "VIMC_SIZE_UNKNOWN", "Kích cỡ chưa có ánh xạ ISO; đã giữ nguyên mã nguồn.", record=record, severity="warning", field="Size_Type")
     if parsed.get("layout") == "seal_type_ambiguous":
         affected = ["Seal_No", "Size_Type", "Description"]
         if parsed.get("weight_raw") is None:
@@ -411,9 +494,9 @@ def _validate_record(record, parsed, issues):
         issues[-1]["resolution_fields"] = ["Container_No", "Size_Type", "Weight_Value", "Description", "FE_Status"]
     if parsed.get("weight_raw") is not None and record["Weight_Value"] is None:
         _add_issue(issues, "VIMC_WEIGHT_INVALID", "Không đọc được trọng lượng theo quy ước số của mẫu hiện tại.", record=record, severity="error", field="Weight_Value")
-    elif record["FE_Status"] != "E" and record["Weight_Value"] is None:
+    elif parsed.get("layout") != "marks_identified" and record["FE_Status"] != "E" and record["Weight_Value"] is None:
         _add_issue(issues, "VIMC_WEIGHT_MISSING", "Container chưa xác nhận rỗng và thiếu trọng lượng.", record=record, severity="error", field="Weight_Value")
-    if not record["FE_Status"]:
+    if parsed.get("layout") != "marks_identified" and not record["FE_Status"]:
         _add_issue(issues, "VIMC_FE_UNRESOLVED", "Chưa xác định được trạng thái đầy/rỗng từ thông tin rõ ràng.", record=record, severity="error", field="FE_Status")
     if record["Weight_Value"] == 0 and record["FE_Status"] == "F":
         _add_issue(issues, "VIMC_ZERO_LOADED_WEIGHT", "Container có hàng có trọng lượng bằng 0; đã giữ đúng giá trị 0 để đối chiếu.", record=record, field="Weight_Value")
@@ -426,15 +509,32 @@ def _validate_record(record, parsed, issues):
         _add_issue(issues, "VIMC_BL_CONFLICT", "Số vận đơn trong cột thứ ba khác số ghi cạnh nhãn B/L; đã giữ cả hai nguồn.", record=record, severity="error", field="BL_No")
 
 
-def _reconcile_marks_size(record, settings, issues):
+def _has_empty_reefer_marks(record):
+    raw = record["raw"]
+    return (raw.get("size_type") in {"40RE", "40'RE"} and raw.get("row_status") == "E"
+            and raw.get("context_status") in (None, "E")
+            and {text_value(mark.get("size_type")).replace("'", "")
+                 for mark in raw.get("marks_evidence", ())} == {"40RF"})
+
+
+def _reconcile_marks_size(record, settings, issues, empty_reefer_total=None):
     raw = record["raw"]
     marks = raw.get("marks_evidence", ())
     detail_size = record["Size_Type"].replace("'", "")
     if not marks or not detail_size:
         return
     mark_sizes = {text_value(mark.get("size_type")).replace("'", "") for mark in marks}
-    if (detail_size == "40HC" and mark_sizes == {"40RF"} and record["FE_Status"] == "F"
-            and raw["detail_source"] == "description"
+    if empty_reefer_total:
+        record["Size_Type"] = "40RF"
+        record.update(refresh_derived_fields(record, settings))
+        raw["reefer_total_evidence"] = dict(empty_reefer_total)
+        record["rules"].append("vimc.empty_reefer_type_corroborated")
+        _add_issue(issues, "VIMC_REEFER_SIZE_REVIEW",
+                   "Chi tiết ghi 40RE và rỗng. MARKS ghi 40RF và số lượng khớp tổng vận đơn. "
+                   "Đã quy đổi theo 40RF, giữ trạng thái rỗng và trọng lượng gốc.",
+                   record=record, field="Size_Type")
+    elif (detail_size == "40HC" and mark_sizes == {"40RF"} and record["FE_Status"] == "F"
+            and raw.get("detail_source") == "description"
             and re.match(r"^(?:RF|REEFER)\b", record["Description"])):
         # HC supplies the height, MARKS and the cargo description supply the
         # equipment type. Preserve both declarations and keep the row reviewable.
@@ -447,14 +547,17 @@ def _reconcile_marks_size(record, settings, issues):
                    record=record, field="Size_Type")
     elif any(size and size != detail_size and SIZE_TO_ISO.get(size) != record.get("Physical_ISO_Size")
              for size in mark_sizes):
+        message = ("Kích cỡ trong MARKS khác dòng chi tiết container; đã giữ cả hai nguồn."
+                   if raw.get("detail_source") else
+                   "Cùng một container có nhiều kích cỡ khác nhau trong MARKS; đã giữ các khai báo gốc.")
         _add_issue(issues, "VIMC_MARKS_SIZE_CONFLICT",
-                   "Kích cỡ trong MARKS khác dòng chi tiết container; đã giữ cả hai nguồn.",
-                   record=record, severity="error", field="Size_Type")
+                   message, record=record, severity="error", field="Size_Type")
 
 
 def _finalize_group(group, source_file, sheet, settings, issues, counters, source_fragments):
     records = []
-    markers = _source_status_markers(group)
+    total, total_positions = _bill_total(group)
+    markers = _source_status_markers(group, total_positions)
     detail_columns = {entry["col"] for entry in group["description"]}
     detail_fragments = {}
     marks_by_entry = [(entry, parse_marks_container(entry["text"])) for entry in group["marks"]]
@@ -492,7 +595,7 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
     by_container = defaultdict(list)
     for record in records:
         by_container[record["Container_No"]].append(record)
-    empty_total = None if records else _empty_marks_total(group, marks_by_entry, markers, settings)
+    empty_total = None if records else _empty_marks_total(group, total, marks_by_entry, markers, settings)
     for entry, parsed_marks in marks_by_entry:
         status, owner = ("E", empty_total["owner"]) if empty_total else _context(entry, markers, marks=True)
         if not parsed_marks:
@@ -508,9 +611,9 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
                 for record in by_container[container]:
                     record["raw"].setdefault("marks_evidence", []).append({**entry, **parsed_mark})
                 continue
-            parsed = {**parsed_mark, "seal_no": None, "description": "EMPTY" if status == "E" else "",
+            parsed = {**parsed_mark, "description": "EMPTY" if status == "E" else "",
                       "weight_raw": None, "weight_unit": None, "raw_line": entry["text"],
-                      "layout": "marks_empty" if status == "E" else "marks_incomplete"}
+                      "layout": "marks_identified" if parsed_mark.get("seal_no") else "marks_empty" if status == "E" else "marks_incomplete"}
             record = _base_record(group, entry, segment_index, source_file, sheet, parsed, status, owner, settings)
             record["raw"]["marks_evidence"] = [{**entry, **parsed_mark}]
             if empty_total:
@@ -521,16 +624,31 @@ def _finalize_group(group, source_file, sheet, settings, issues, counters, sourc
             records.append(record)
             by_container[container].append(record)
             counters[parsed["layout"]] += 1
-            unresolved = record["raw"].get("identifier_requires_review") or parsed["layout"] == "marks_incomplete"
+            unresolved = (record["raw"].get("identifier_requires_review") or parsed["layout"] == "marks_incomplete"
+                          or (parsed["layout"] == "marks_identified" and status != "E"))
             fragment(entry, parsed_mark["raw"], "unresolved" if unresolved else "parsed", parsed["layout"], record)
+    empty_reefer_ids = {record["record_id"] for record in records if _has_empty_reefer_marks(record)}
+    if empty_reefer_ids and (not _matches_trailing_total(total, records, empty_reefer_ids=empty_reefer_ids)
+                             or total.get("ambiguous")):
+        empty_reefer_ids.clear()
     for record in records:
-        if record["record_id"] in detail_fragments:
-            _reconcile_marks_size(record, settings, issues)
+        seals = {mark["seal_no"] for mark in record["raw"].get("marks_evidence", ()) if mark.get("seal_no") is not None}
+        detail_seal = record.get("Seal_No")
+        if len(seals) == 1 and not detail_seal:
+            record["Seal_No"] = next(iter(seals))
+            record["rules"].append("vimc.explicit_marks_seal")
+        elif len(seals) > 1 or (seals and detail_seal not in seals):
+            _add_issue(issues, "VIMC_MARKS_SEAL_CONFLICT", "Seal trong MARKS khác dòng chi tiết hoặc có nhiều khai báo khác nhau; đối chiếu nguồn.", record=record, severity="error", field="Seal_No")
+        reefer_total = total["evidence"] if record["record_id"] in empty_reefer_ids else None
+        _reconcile_marks_size(record, settings, issues, reefer_total)
+        if record["Size_Type"] and not record.get("Physical_ISO_Size"):
+            _add_issue(issues, "VIMC_SIZE_UNKNOWN", "Kích cỡ chưa có ánh xạ ISO; đã giữ nguyên mã nguồn.",
+                       record=record, field="Size_Type")
         if is_corroborated_compact_identifier(record):
             detail_fragments[record["record_id"]].update(
                 status="parsed", reason="legacy_compact_identifier_corroborated_in_marks",
             )
-    _apply_trailing_owner_total(group, records)
+    _apply_trailing_owner_total(total, records, issues)
     return records
 
 

@@ -24,6 +24,8 @@ Return every recognised table sheet in `metadata.sheets_used` or the chosen sing
 
 Issues contain `code`, `severity` (`error`, `warning`, `info`), Vietnamese `message`, optional `record_id`, `field`, `source_row` and `source_sheet`. Missing required values, unresolved container candidates and unsafe weight association are errors. File-level errors have no record ID and cannot be resolved by editing/excluding an unrelated record.
 
+For a VIMC bill that identifies a container in MARKS by an unambiguous container/size/seal triple and provides no detail for it, the operator approved export as declared on 2026-12-03. Preserve the literal seal. Show one review warning and leave undeclared F/E, weight, goods and cargo classification blank in the TOS file. Confirm consequential omissions with the carrier. A subsequent declaration of F still requires a valid weight.
+
 Coupled issues declare `resolution_fields`, for example `['Weight_Value', 'Description']`. All those fields must be changed or explicitly verified. `ManifestSession.update_record(record_id, changes, reason, *, verified_fields=None)` tracks actual changes separately from explicit verification. Submitting unchanged fields is a no-op unless they are listed in `verified_fields`. Reasons are required. Validate the complete proposed update before mutating the original record.
 
 `acknowledge_record()` records a general review reason and does not dismiss unresolved errors. `set_excluded()` keeps the record and evidence, records a reason and excludes the row from export. `refresh_derived_fields(record, settings=None)` recomputes mappings after edits without re-inferring F/E or replacing cargo descriptions. `is_supported_size_type()` validates accepted source/port aliases and configured mappings.

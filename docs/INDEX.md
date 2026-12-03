@@ -1,9 +1,10 @@
-# Project Documentation Index
+﻿# Project Documentation Index
 
 Machine-readable source: `docs/catalog/ARTIFACT_REGISTRY.json`
 
 ## Start Here
 
+- Reviewed project-only Core identity update on 2026-12-03.: `docs/reviews/activation-repin/assessment.json`
 - Active session/phase/role state.: `CVF_SESSION/ACTIVE_SESSION_STATE.json`
 - Initial agent handoff.: `CVF_SESSION/handoffs/AGENT_HANDOFF_V1_2026-11-24.md`
 - Manifest Cleaner roadmap and current evidence locator.: `ROADMAP.md`

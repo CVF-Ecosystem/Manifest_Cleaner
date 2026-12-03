@@ -60,8 +60,11 @@ ISSUE_TITLES = {
     "VIMC_LAYOUT_AMBIGUOUS": "Trọng lượng chưa rõ đơn vị",
     "VIMC_LEGACY_COMPACT_CONTAINER": "Mã container dạng ngắn",
     "VIMC_MARKS_SIZE_CONFLICT": "Kích cỡ không khớp",
+    "VIMC_MARKS_SEAL_CONFLICT": "Seal không khớp",
+    "VIMC_MARKS_REQUIRED": "Chỉ có khai báo MARKS",
     "VIMC_REEFER_SIZE_REVIEW": "Đối chiếu kích cỡ lạnh",
     "VIMC_NO_CONTAINERS": "Không có container",
+    "VIMC_OWNERSHIP_CONFLICT": "SOC và COC xung đột",
     "VIMC_SEAL_TYPE_AMBIGUOUS": "Chưa rõ seal, cỡ",
     "VIMC_SIZE_MISSING": "Thiếu kích cỡ",
     "VIMC_SIZE_UNKNOWN": "Kích cỡ chưa quy đổi",
@@ -160,6 +163,8 @@ def issue_location(item, record, carrier, metadata):
 def issue_raw_value(item, record):
     raw = record.get("raw") or {}
     field = item.get("field")
+    if item.get("code") == "VIMC_MARKS_REQUIRED":
+        return text_value(raw.get("source_cell"))
     if item.get("formula"):
         return item["formula"]
     if (item.get("source_row") and item["source_row"] != record.get("source_row")

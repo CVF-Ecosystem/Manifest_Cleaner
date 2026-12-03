@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "projectName": "Manifest_Cleaner",
-  "updatedAt": "2026-11-24",
+  "updatedAt": "2026-12-03",
   "claimBoundary": "Registers navigation, governed authority and bounded project evidence.",
   "artifacts": [
     {
@@ -185,6 +185,13 @@
       "path": "docs/reviews/learnings/TKINTER_DESKTOP_UI_GUIDANCE.md",
       "status": "ACTIVE",
       "description": "Tkinter desktop guidance gap candidate and local evidence."
+    },
+    {
+      "id": "activation-repin-20261203",
+      "family": "implementation_truth",
+      "path": "docs/reviews/activation-repin/assessment.json",
+      "status": "ACTIVE",
+      "description": "Reviewed project-only Core identity update on 2026-12-03."
     }
   ]
 }
