@@ -45,9 +45,48 @@ def is_explicit_empty(value: Any) -> bool:
         return False
     # Remove only a recognized quantity/size annotation, not arbitrary cargo words.
     text = re.sub(r"\s*\(?\d+\)?\s*[X×]\s*(?:20|40|45)'?\s*[A-Z0-9]+(?:\s+(?:SOC|COC))?\s*$", "", text).strip(" ,;()")
-    text = re.sub(r"^(?:SOC|COC|S\.O\.C\.?|C\.O\.C\.?)\s*[-:/]?\s*", "", text)
-    text = re.sub(r"\s*[-:/]?\s*(?:SOC|COC|S\.O\.C\.?|C\.O\.C\.?)$", "", text)
-    return bool(re.fullmatch(r"(?:EMPTY(?:\s+(?:CONTAINERS?|CNTRS?|CONT))?|(?:CONTAINER|CONT|CHUYEN)\s+RONG|RONG|NO CARGO)", text))
+    owner = r"(?:SOC\.?|COC\.?|S\.O\.C\.?|C\.O\.C\.?)"
+    text = re.sub(r"^" + owner + r"(?=\s|[-:/]|$)\s*[-:/]?\s*", "", text)
+    text = re.sub(r"\s*[-:/]?\s*" + owner + r"$", "", text)
+    return bool(re.fullmatch(r"(?:(?:RF\s+)?EMPTY(?:\s+(?:CONTAINERS?|CNTRS?|CONT))?|(?:CONTAINER|CONT|CHUYEN)\s+RONG|RONG|NO CARGO)", text))
+
+
+def _formatted_integer(value: Any, fmt: str) -> Any:
+    """Restore only unambiguous all-zero integer sections of an Excel format."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or not float(value).is_integer():
+        return value
+    # Conditional formats require Excel's full evaluator. Other sections may
+    # contain quoted or escaped semicolons, so split only real separators.
+    if re.search(r'\[[<>=]', fmt):
+        return value
+    sections = [""]
+    quoted = False
+    escaped = False
+    for char in fmt:
+        if escaped:
+            sections[-1] += char
+            escaped = False
+        elif char == "\\":
+            sections[-1] += char
+            escaped = True
+        elif char == '"':
+            sections[-1] += char
+            quoted = not quoted
+        elif char == ";" and not quoted:
+            sections.append("")
+        else:
+            sections[-1] += char
+    if quoted or escaped:
+        return value
+    if len(sections) > 4:
+        return value
+    if value < 0 and len(sections) > 1:
+        return value
+    index = 0 if value > 0 or len(sections) == 1 else 2 if value == 0 and len(sections) >= 3 else 0
+    section = sections[index]
+    if re.fullmatch(r"0{2,30}", section):
+        return str(int(value)).zfill(len(section))
+    return value
 
 
 def parse_weight(text: Any, default_unit: str = "TONS", number_format: str = "legacy") -> dict | None:
@@ -232,8 +271,7 @@ def read_workbook(path: str | Path) -> list[tuple[str, pd.DataFrame]]:
                         for cell in cells:
                             value = cell.value
                             fmt = cell.number_format or ""
-                            if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value).is_integer() and re.fullmatch(r"0{2,30}", fmt):
-                                value = str(int(value)).zfill(len(fmt))
+                            value = _formatted_integer(value, fmt)
                             row.append("" if value is None else value)
                         rows.append(row)
                     df = pd.DataFrame(rows, dtype=object)
@@ -259,8 +297,7 @@ def read_workbook(path: str | Path) -> list[tuple[str, pd.DataFrame]]:
                             value = ""
                         elif cell.ctype == xlrd.XL_CELL_NUMBER:
                             fmt = book.format_map[book.xf_list[cell.xf_index].format_key].format_str
-                            if float(value).is_integer() and re.fullmatch(r"0{2,30}", fmt or ""):
-                                value = str(int(value)).zfill(len(fmt))
+                            value = _formatted_integer(value, fmt or "")
                         elif cell.ctype == xlrd.XL_CELL_DATE:
                             value = xlrd.xldate_as_datetime(value, book.datemode)
                         elif cell.ctype == xlrd.XL_CELL_BOOLEAN:

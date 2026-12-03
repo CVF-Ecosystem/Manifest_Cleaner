@@ -35,6 +35,8 @@ DANANG_CONTAINER_DETAIL_PATTERN = re.compile(
 STOP_KEYWORDS_PATTERN = re.compile(r"\b(ADD(?:RESS)?|TEL|FAX|EMAIL|PHONE|MOBILE|CONTACT)\b", re.I)
 _KNOWN_TYPES = set(SIZE_TO_ISO) | set(SIZE_TO_VTOS)
 _SIZE_SHAPE = re.compile(r"(?:\d{2}'?[A-Z]{1,4}|(?:[24][245]|L5)[A-Z]\d|20|40|45)$", re.I)
+_FIELD = re.compile(r"20[ \t]+(?:DC|GP)(?=$|[\s,;:])|\S+", re.I)
+_SPACED_DRY_SIZE = re.compile(r"20[ \t]+(?:DC|GP)", re.I)
 _NUMBER = re.compile(r"[+-]?\d[\d.,]*(?:KGS?|KILOGRAMS?|TONNES?|TONS?|MT|T)?$", re.I)
 _UNIT = re.compile(r"(?:KGS?|KILOGRAMS?|TONNES?|TONS?|MT|T)$", re.I)
 
@@ -81,7 +83,8 @@ def parse_weight_tons(value):
 
 
 def _size_text(value):
-    return str(value).strip(" ,;:/").upper()
+    size = str(value).strip(" ,;:/").upper()
+    return "".join(size.split()) if _SPACED_DRY_SIZE.fullmatch(size) else size
 
 
 def is_size_token(value):
@@ -91,7 +94,7 @@ def is_size_token(value):
 
 def _strong_size(text):
     return any(is_size_token(token) and any(char.isalpha() for char in token)
-               for token in re.split(r"[\s/]+", text)[:6])
+               for token in _FIELD.findall(text.replace("/", " "))[:6])
 
 
 def _container_matches(text):
@@ -142,7 +145,7 @@ def split_detail_segments(text, *, marked_containers=()):
             prefix = source[details[-1].end():candidate.start()]
             end = candidates[index + 1].start() if index + 1 < len(candidates) else len(source)
             suffix = source[candidate.end():end]
-            fields = suffix.rstrip(" ;|").split()
+            fields = _FIELD.findall(suffix.rstrip(" ;|"))
             # Treat the second identifier as the sole seal only when it
             # immediately precedes the size and a complete weight layout.
             # An already populated prefix or suffix seal implies competing detail.
@@ -170,16 +173,20 @@ def parse_marks_container(line):
         retained.append(candidate)
     for container, segment in _segments(source, retained):
         tail = segment[len(container):].strip(" /;|\t")
-        tokens = re.split(r"[\s/]+", tail)
-        size = next((token.upper().strip(" ,;:") for token in tokens if is_size_token(token)), None)
-        # Only a complete, slash-delimited triple identifies a seal. Do not
-        # infer one from prose, extra slash fields, or an unknown size.
+        tokens = _FIELD.findall(tail.replace("/", " "))
+        sizes = [token.strip(" ,;:") for token in tokens if is_size_token(token)]
+        declared = sizes[0] if sizes else None
+        # A second equipment code is a competing size declaration.
         triple = re.fullmatch(r"[A-Z]{4}\d{7}/([^/\s;|]+)/([^/\s;|]+)", segment, re.I)
         seal = None
-        if triple and triple.group(1).upper() in _KNOWN_TYPES:
-            size = triple.group(1).upper()
-            seal = triple.group(2)
-        output.append({"container_no": container, "size_type": size, "seal_no": seal, "raw": segment})
+        if (triple and triple[1].upper() in _KNOWN_TYPES
+                and not (is_size_token(triple[2]) and not triple[2].isdigit())):
+            declared = triple[1]
+            sizes = [declared]
+            seal = triple[2]
+        output.append({"container_no": container, "size_type": _size_text(declared) if declared else None,
+                       "size_text": declared, "size_candidates": [_size_text(size) for size in sizes],
+                       "seal_no": seal, "raw": segment})
     return output
 
 
@@ -247,7 +254,7 @@ def parse_structured_line(line):
         return None
     container, segment = candidates[0]
     fields = segment[len(container):].removeprefix("/").lstrip()
-    positions = list(re.finditer(r"\S+", fields))
+    positions = list(_FIELD.finditer(fields))
     tokens = [match.group() for match in positions]
     size_index = _detail_size_index(tokens)
     result = {"container_no": container, "seal_no": None, "size_type": None,
@@ -256,6 +263,7 @@ def parse_structured_line(line):
     if size_index is None:
         return result
     result["size_type"] = _size_text(tokens[size_index])
+    result["size_text"] = tokens[size_index]
     result["seal_no"] = clean_seal_number(fields[:positions[size_index].start()].rstrip())
     tail = tokens[size_index + 1:]
     layouts = _weight_candidates(tail)

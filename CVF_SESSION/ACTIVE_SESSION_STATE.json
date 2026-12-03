@@ -14,9 +14,10 @@
     "FREEZE"
   ],
   "activeHandoff": "CVF_SESSION/handoffs/AGENT_HANDOFF_V1_2026-11-24.md",
-  "nextAllowedMove": "Independent implementation review of MC61-MC63, then operator TOS import test (MC64); commit MC52 then MC3 separately when the operator asks.",
+  "nextAllowedMove": "Verify and push the merged VIMC NSG2640S and three-carrier repairs to origin/main. Port acceptance remains open.",
   "parkedOperatorCheckpoint": null,
-  "activeRole": "ORCHESTRATOR",
+  "activeRole": "COMMIT_STEWARD",
   "roleRoute": "SINGLE_AGENT_MULTI_ROLE_ALLOWED",
-  "updatedAt": "2026-12-03"
+  "updatedAt": "2026-12-03",
+  "activeTranche": "MC2-CARRIER-INTEGRATION-2026-12-03"
 }

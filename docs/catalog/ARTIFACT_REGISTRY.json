@@ -173,6 +173,20 @@
       "description": "Export written as the Port TOS import template table (MC64), independent review."
     },
     {
+      "id": "truth-vimc-soc-total-mc2",
+      "family": "implementation_truth",
+      "path": "docs/reviews/MC2_VIMC_SOC_REVIEW.md",
+      "status": "ACTIVE",
+      "description": "Independent review of SOC recognition from a VIMC B/L summary."
+    },
+    {
+      "id": "truth-carrier-parser-audit",
+      "family": "implementation_truth",
+      "path": "docs/reviews/CARRIER_PARSER_AUDIT_2026-11-29.md",
+      "status": "ACTIVE",
+      "description": "Three-carrier parser audit with synthetic reproductions and export outcomes."
+    },
+    {
       "id": "decision-tkinter-ui",
       "family": "continuity",
       "path": "docs/UI_DESIGN_DECISIONS.md",

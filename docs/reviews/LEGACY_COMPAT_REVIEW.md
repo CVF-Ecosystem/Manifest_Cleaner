@@ -112,3 +112,9 @@ The previous local 1.2.7 executable archive produced seven errors and two warnin
 The independent reviewer corrected a competing MARKS size that could otherwise pass and added regression cases. After integration the complete suite passed 361 tests. A cross-voyage replay preserved all record counts. Three older VIMC samples surfaced 14, 4 and 12 conflicting seal declarations respectively that were previously ignored. One difference is letter case only. The app retains both values for operator review. Two VOSCO control voyages retained their previous finding counts.
 
 One-file Windows executable: dist/1.2.8/ManifestCleaner.exe. SHA-256 11220fec0276e3f9a3a5cd00ccf6397457c404c930e68d4509ef87c013697e12.
+
+### Integration with the three-carrier parser on GitHub
+
+Replaying GitHub main at ec7297f on the original NSG2640S workbook reproduced the screenshot counts exactly: 41 blocking errors and two warnings on 154 containers. Of the 41 errors, 34 were VIMC_OWNER_TOTAL_REVIEW. Four came from two 40RE size declarations, and the last three came from an incomplete MARKS row. This identifies the source revision that reproduces the report. The executable used in the screenshot was not available for fingerprinting.
+
+Independent merge review and 385 combined regression tests passed. The merged export matched all 154 rows and 47 columns of the verified 1.2.8 workbook, including its Table range A1:AU155. Twelve local source replays preserved both parents' record and bill counts. Other voyages retain applicable seal and ownership-total review requirements.

@@ -79,6 +79,14 @@ def parse_container_line(line: str) -> Optional[Dict[str, Any]]:
     container_no = cont_match.group(1)
     remaining_part = line[len(container_no):].strip()
 
+    # Normalize only an established size with an explicit carrier suffix.
+    # Seal text before this suffix must remain byte-for-byte unchanged.
+    spaced_size = re.search(r"(?:^|[\s/])(\d{2})\s*([A-Za-z0-9]{1,4})\s*-\s*([CS])\.?$", remaining_part, re.I)
+    if spaced_size and (spaced_size.group(1) + spaced_size.group(2)).upper() in SIZE_TO_VTOS:
+        remaining_part = (remaining_part[:spaced_size.start(1)]
+                          + spaced_size.group(1) + spaced_size.group(2).upper()
+                          + "-" + spaced_size.group(3).upper())
+
     size_type: Optional[str] = None
     seal_no: Optional[str] = None
     suffix_marker: str = ""
